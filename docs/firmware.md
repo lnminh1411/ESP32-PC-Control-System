@@ -23,7 +23,7 @@ Building and flashing: [build-and-flash.md](build-and-flash.md). Settings:
 | `optos`, `power`, `wol` | Door presses and the reset pulse; power and screenshot requests to the PC helper (`!power`, `!shot`), with the HID System Control fallback; wake (USB remote wakeup and Wake-on-LAN: 3 bursts to ports 9 and 7, MAC learned from the PC helper) |
 | `night` | Night mode and low power mode ([power-and-night.md](power-and-night.md)) |
 | `presence` | Desk presence rules on PcHwCtl's camera check (`!pres`, `pc.present`): day displays-off, away, intruder alert ([power-and-night.md](power-and-night.md)) |
-| `hwctl`, `aictl`, `monctl` | `!hw`, `!ai` and `!mon` relays through the PC helper: case RGB and fans (PcHwCtl), the local AI stack (LocalAIHost), monitors (PcHwCtl) |
+| `hwctl`, `aictl`, `monctl` | `!hw`, `!ai` and `!mon` relays through the PC helper: case RGB, fans and GPU tuning (PcHwCtl), the local AI stack (LocalAIHost), monitors (PcHwCtl) |
 | `weather`, `nowcast`, `owm`, `tomorrow`, `radar`, `cyclone`, `owntracks`, `pushover` | Open-Meteo forecast and AQI, rain nowcast and warnings, OpenWeather One Call 4.0 minute-by-minute rain and alerts, Tomorrow.io minute rain, RainViewer radar, GDACS typhoon tracking, phone location over MQTT, Pushover copies of the PC and weather announcements ([weather.md](weather.md)) |
 | `board_time` | Wall clock: SNTP over Wi-Fi, else the time the PC sends |
 | `net`, `discord` | Wi-Fi (TX power capped, self-healing rejoin), mDNS, HTTP server (`/layout`, `/bench`); Discord bot with an `/actions` panel and a standing #control panel ([discord.md](discord.md)) |

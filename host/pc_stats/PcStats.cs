@@ -775,8 +775,8 @@ partial class PcStats : ServiceBase {
 
   // ---- PC hardware control (PcHwCtl) ----
   // The board's `!hw <id> <command>` goes to PcHwCtl's named pipe (the fan and
-  // RGB service in E:\PC Hardware Controller, docs/ipc.md). Only rgb and fan
-  // commands and ping pass. The answer goes back as the text stat
+  // RGB service in E:\PC Hardware Controller, docs/ipc.md). Only rgb, fan and
+  // GPU tuning commands and ping pass. The answer goes back as the text stat
   // hw.reply = "<id> ok" or "<id> err <message>", repeated each tick for 30 s.
   static readonly Regex HwCmdRegex = new Regex(@"^!hw\s+([0-9a-fA-F]{1,8})\s+(.+)$");
   static readonly object hwLock = new object();
@@ -795,9 +795,13 @@ partial class PcStats : ServiceBase {
     // forever (zerorpm is a setting PcHwCtl keeps, like the GPU driver's own)
     bool fan = lower.StartsWith("fan set ") || lower.StartsWith("fan curve ") || lower.StartsWith("fan release ") ||
                lower.StartsWith("fan zerorpm ");
-    if (lower != "ping" && !lower.StartsWith("rgb ") && !fan) {
-      SetHwReply(id, "err only rgb and fan commands are allowed");
-      Log("hw: #" + id + " refused (not an rgb or fan command)");
+    // GPU tuning (PcHwCtl docs/ipc.md#gpu-tuning): status, pick a profile,
+    // clear the stability guard. PcHwCtl itself drops the GPU to stock when
+    // the driver crashes, so a profile picked from here can't wedge the PC
+    bool tune = lower == "tune" || lower == "tune status" || lower == "tune stable" || lower.StartsWith("tune set ");
+    if (lower != "ping" && !lower.StartsWith("rgb ") && !fan && !tune) {
+      SetHwReply(id, "err only rgb, fan and tune commands are allowed");
+      Log("hw: #" + id + " refused (not an rgb, fan or tune command)");
       return;
     }
     if (Interlocked.CompareExchange(ref hwBusy, 1, 0) != 0) {
@@ -806,7 +810,10 @@ partial class PcStats : ServiceBase {
     }
     ThreadPool.QueueUserWorkItem(delegate(object o) {
       try {
-        string reply = SendToPcHwCtl(command);
+        Dictionary<string, object> data;
+        // tune set / stable apply the profile through ADL before PcHwCtl answers
+        string reply = PipeRequest(HostSettings.HWCTL_PIPE, command, tune && lower != "tune" && lower != "tune status" ? 8000 :
+            HostSettings.HWCTL_TIMEOUT_MS, out data);
         SetHwReply(id, reply);
         Log("hw: #" + id + " " + command + " -> " + reply);
       } finally {
@@ -828,6 +835,53 @@ partial class PcStats : ServiceBase {
     return PipeRequest(HostSettings.HWCTL_PIPE, command, HostSettings.HWCTL_TIMEOUT_MS, out data);
   }
 
+  // PcHwCtl's GPU tuning profiles for the board's Discord picker, from
+  // `tune list` every 10 min (1 min after a failure). A text stat holds 120
+  // bytes and the names run to about 200, so they go as pc.tune_list0..n-1
+  // ("|" between names, cut only between names) with pc.tune_list_n = n.
+  static string[] tuneListChunks;
+  static DateTime nextTuneListUtc = DateTime.MinValue;
+  static int tuneListBusy;
+
+  static void PollTuneList() {
+    if (DateTime.UtcNow < nextTuneListUtc || Interlocked.CompareExchange(ref tuneListBusy, 1, 0) != 0) return;
+    ThreadPool.QueueUserWorkItem(delegate(object o) {
+      bool ok = false;
+      try {
+        Dictionary<string, object> data;
+        object list;
+        string r = PipeRequest(HostSettings.HWCTL_PIPE, "tune list", HostSettings.HWCTL_TIMEOUT_MS, out data);
+        if (r == "ok" && data != null && data.TryGetValue("profiles", out list) && list is System.Collections.IEnumerable) {
+          var chunks = new List<string>();
+          var cur = new StringBuilder();
+          foreach (object n in (System.Collections.IEnumerable)list) {
+            string name = LineSafe(Convert.ToString(n, CultureInfo.InvariantCulture) ?? "").Replace("|", "").Trim();
+            // the board sends "tune set <name>" in a 96-char line (87 left for the name), and
+            // PcHwCtl rejoins the words of a name with single spaces: skip names it couldn't match
+            if (name.Length == 0 || Encoding.UTF8.GetByteCount(name) > 87 || Regex.IsMatch(name, @"\s{2,}|[^\S ]")) continue;
+            string next = cur.Length == 0 ? name : cur + "|" + name;
+            if (Encoding.UTF8.GetByteCount(next) > 120) {
+              chunks.Add(cur.ToString());
+              cur.Clear().Append(name);
+            } else {
+              cur.Clear().Append(next);
+            }
+          }
+          if (cur.Length > 0) chunks.Add(cur.ToString());
+          tuneListChunks = chunks.ToArray();
+          ok = true;
+        } else if (r.StartsWith("err", StringComparison.Ordinal)) {
+          tuneListChunks = new string[0];   // tuning off, or PcHwCtl unreachable: nothing to pick
+        }
+      } catch (Exception ex) {
+        Log("hw: tune list: " + ex.GetType().Name);
+      } finally {
+        nextTuneListUtc = DateTime.UtcNow + TimeSpan.FromMinutes(ok ? 10 : 1);
+        Interlocked.Exchange(ref tuneListBusy, 0);
+      }
+    });
+  }
+
   // PcHwCtl's state file (@source hw) carries what the helper used to read
   // itself, under hw.: the monitors (hw.mon.*) and the power requests
   // (hw.disp_req, hw.sys_req, hw.exec_req, each with _by). They go to the
@@ -836,11 +890,12 @@ partial class PcStats : ServiceBase {
   // hw.going*, hw.last_down*, hw.wake_*, hw.update_pending* and hw.power_do*
   // go out as pc.*, and hw.update_running as pc.update (the board's name).
   // Its VPN check (hw.vpn, vpn_by, vpn_stack, exit_ip/loc/warp) as pc.vpn* / pc.exit_*.
+  // Its GPU tuning (hw.tune_profile, tune_active, tune_unstable, tune_why) as pc.tune_*.
   static string BoardKey(string source, string key) {
     if (source != "hw") return key;
     if (key.StartsWith("hw.mon.", StringComparison.Ordinal)) return key.Substring(3);
     if (key == "hw.update_running") return "pc.update";
-    if (Regex.IsMatch(key, @"^hw\.((disp|sys|exec)_req|going|last_down|wake_|update_pending|power_do|vpn|exit_)")) return "pc" + key.Substring(2);
+    if (Regex.IsMatch(key, @"^hw\.((disp|sys|exec)_req|going|last_down|wake_|update_pending|power_do|vpn|exit_|tune_)")) return "pc" + key.Substring(2);
     return key;
   }
 
@@ -3746,6 +3801,7 @@ partial class PcStats : ServiceBase {
 
         // Evaluate sources
         var texts = new List<KeyValuePair<string, string>>();
+        bool hwStateOk = false;   // PcHwCtl's state file is live (the tune list goes out only then)
         string currentArtId = null;
         if (sources != null) {
           for (int i = 0; i < sources.Count; i++) {
@@ -3771,7 +3827,12 @@ partial class PcStats : ServiceBase {
               tokens.Add("pc.update=0");
               texts.Add(new KeyValuePair<string, string>("pc.going", "none"));
               texts.Add(new KeyValuePair<string, string>("pc.last_down", "unknown"));
+              // nor a stale GPU tuning state: -1 = unknown (the board's tab and trip alert skip it)
+              tokens.Add("pc.tune_unstable=-1");
+              texts.Add(new KeyValuePair<string, string>("pc.tune_profile", "unknown"));
+              texts.Add(new KeyValuePair<string, string>("pc.tune_active", "unknown"));
             }
+            if (src.Name == "hw") hwStateOk = ok;
             if (ok) {
               foreach (KeyValuePair<string, double> kv in numCopy) {
                 if (string.Equals(kv.Key, src.Name + ".ok", StringComparison.OrdinalIgnoreCase)) continue;
@@ -3806,6 +3867,14 @@ partial class PcStats : ServiceBase {
         if (!string.IsNullOrEmpty(currentMac)) {
           texts.Add(new KeyValuePair<string, string>("pc.mac", currentMac));
           texts.Add(new KeyValuePair<string, string>("pc.mac_if", currentMacIf));
+        }
+
+        // GPU tuning profiles for the board's picker
+        PollTuneList();
+        string[] tl = hwStateOk ? tuneListChunks : new string[0];
+        if (tl != null) {
+          tokens.Add("pc.tune_list_n=" + tl.Length.ToString(CultureInfo.InvariantCulture));
+          for (int i = 0; i < tl.Length; i++) texts.Add(new KeyValuePair<string, string>("pc.tune_list" + i.ToString(CultureInfo.InvariantCulture), tl[i]));
         }
 
         // Answer to the board's last !hw request

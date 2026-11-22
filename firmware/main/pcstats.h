@@ -40,8 +40,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PCSTATS_MAX 160
-#define PCSTATS_TEXT_MAX 80   // media.* and pc.going* pushed past the old 24, pc.vpn* past 64
+#define PCSTATS_MAX 192        // 150 in use by 2026-11-22
+#define PCSTATS_TEXT_MAX 96   // media.* and pc.going* pushed past the old 24, pc.vpn* past 64, pc.tune* past 80
 
 void pcStatsLine(const char *line);   // console hands '@' lines here (already wired in console.cpp)
 double pcStat(const char *key);        // NAN if unknown, empty, or no sample for 5 s

@@ -82,7 +82,48 @@ static bool runOnMainLoop(const char *line, uint32_t timeoutMs = 2500) {
   return waitDone(seq, timeoutMs);
 }
 
+// PcHwCtl's GPU tuning stability guard (pc.tune_unstable): when it trips, the
+// RX 6600 is back on stock until someone resets it from the PC GPU Tuning tab.
+// Posted once per trip, to #pc-announcement and the phone. Whether this trip
+// was posted is kept in NVS ("tune"/"alerted"): a bluescreen restarts the PC
+// and the board with it, and PcHwCtl may trip at its own start.
+static void tuneAlertedSave(int v) {
+  nvs_handle_t h;
+  if (nvs_open("tune", NVS_READWRITE, &h) != ESP_OK) return;
+  nvs_set_u8(h, "alerted", (uint8_t)v);
+  nvs_commit(h);
+  nvs_close(h);
+}
+
+static void tuneWatch() {
+  static int alerted = -1;   // -1 = not read from NVS yet
+  if (alerted < 0) {
+    uint8_t v = 0;
+    nvs_handle_t h;
+    if (nvs_open("tune", NVS_READONLY, &h) == ESP_OK) {
+      nvs_get_u8(h, "alerted", &v);
+      nvs_close(h);
+    }
+    alerted = v ? 1 : 0;
+  }
+  if (!pcStatsFresh()) return;
+  float u = pcStat("pc.tune_unstable");
+  if (isnan(u) || u < 0) return;   // -1: PcHwCtl down, unknown
+  int now = u >= 1 ? 1 : 0;
+  if (now == 0 && alerted) tuneAlertedSave(alerted = 0);
+  if (now == 1 && !alerted) {
+    tuneAlertedSave(alerted = 1);
+    char why[64], desc[200];
+    pcTextCopy("pc.tune_why", why, sizeof why);
+    snprintf(desc, sizeof desc, "%s. The RX 6600 is back on stock clocks until the guard is reset (PC GPU Tuning tab).",
+             why[0] && strcmp(why, "-") ? why : "The display driver crashed");
+    discordPost(DC_PC, "GPU tuning tripped", desc, 0xED4245, 1);
+    logMsg("tune: stability guard tripped (%s)", why);
+  }
+}
+
 void discordPoll() {
+  tuneWatch();
   uint32_t seq = reqSeq;
   if (seq == doneSeq) return;
   logCapture(reqReply, REQ_REPLY_MAX);
@@ -454,11 +495,14 @@ enum PanelView {
 };
 
 // Panel tabs; the #control panel and the /actions panel each remember theirs
-enum PanelCat : uint8_t { CAT_DOOR, CAT_PC, CAT_RGB, CAT_FAN, CAT_MON, CAT_AI, CAT_BOARD, CAT_DISPLAY, CAT_COUNT };
-static const char *const CAT_LABEL[CAT_COUNT] = {"Door", "PC Control", "PC Case RGB LEDs", "PC Fan Control", "PC Monitor Control",
-                                                 "Local Agent Control", "ESP32 Board Control", "ESP32 Display Control"};
-static const char *const CAT_ID[CAT_COUNT] = {"tab_door", "tab_pc", "tab_rgb", "tab_fan", "tab_mon", "tab_ai", "tab_board", "tab_display"};
+enum PanelCat : uint8_t { CAT_DOOR, CAT_PC, CAT_RGB, CAT_FAN, CAT_GPU, CAT_MON, CAT_AI, CAT_BOARD, CAT_DISPLAY, CAT_COUNT };
+static const char *const CAT_LABEL[CAT_COUNT] = {"Door", "PC Control", "PC Case RGB LEDs", "PC Fan Control", "PC GPU Tuning",
+                                                 "PC Monitor Control", "Local Agent Control", "ESP32 Board Control",
+                                                 "ESP32 Display Control"};
+static const char *const CAT_ID[CAT_COUNT] = {"tab_door", "tab_pc", "tab_rgb", "tab_fan", "tab_gpu", "tab_mon", "tab_ai",
+                                              "tab_board", "tab_display"};
 static uint8_t catStanding = CAT_PC, catEphemeral = CAT_PC;
+static void addTuneSelect(cJSON *comps);   // PC GPU Tuning tab, with its handler further down
 static uint8_t &panelCat(bool standing) { return standing ? catStanding : catEphemeral; }
 
 // Faces the Display tab offers per panel, as the `face` command names them
@@ -1023,6 +1067,27 @@ static void buildEmbed(cJSON *embed, const char *footerText, bool standing) {
     if (!isnan(mix)) { snprintf(v, sizeof v, "%.0f C", mix); addField(fields, "Mix temp", v); }
     snprintf(v, sizeof v, "%s, hold %d min", FAN_TARGETS[fanTarget].label, FAN_HOLD_MIN[fanHold]);
     addField(fields, "Panel targets", v);
+  } else if (cat == CAT_GPU) {
+    addField(fields, "PcHwCtl", pcStat("hw.ok") >= 1 ? "state feed live" : "no state (not running?)");
+    char t[121];
+    pcTextCopy("pc.tune_profile", t, sizeof t);
+    addField(fields, "Profile", *t ? t : "?");
+    pcTextCopy("pc.tune_active", t, sizeof t);
+    addField(fields, "On the GPU now", !*t ? "?" : !strcmp(t, "-") ? "nothing yet (stock for 20 s after start)" :
+                                       !strcmp(t, "stock") ? "stock (driver defaults)" : t);
+    float unstable = pcStat("pc.tune_unstable");
+    if (unstable >= 1) {
+      pcTextCopy("pc.tune_why", t, sizeof t);
+      snprintf(v, sizeof v, "TRIPPED: %.60s. Stock until reset", *t && strcmp(t, "-") ? t : "driver crashes");
+    } else {
+      snprintf(v, sizeof v, isnan(unstable) || unstable < 0 ? "?" : "ok");
+    }
+    addField(fields, "Stability guard", v);
+    float temp = pcStat("gpu1_temp"), clk = pcStat("gpu1_clock"), load = pcStat("gpu1_load");
+    if (!isnan(clk)) {
+      snprintf(v, sizeof v, "%.0f MHz, %.0f %%, %.0f C", clk, isnan(load) ? 0.0f : load, isnan(temp) ? 0.0f : temp);
+      addField(fields, "RX 6600", v);
+    }
   } else if (cat == CAT_MON) {
     int n = monCount();
     if (!n) addField(fields, "Monitors", pcStat("mon.count") == 0 ? "none answer DDC/CI" : "no data (nobody signed in?)");
@@ -1214,6 +1279,12 @@ static void buildComponents(cJSON *data, PanelView view, bool standing) {
     snprintf(label, sizeof label, "Hold: %d min", FAN_HOLD_MIN[fanHold]);
     l.add(label, "fan_hold", 2);
     l.add("Fans: auto", "fan_release", 1);
+    addButtonGrid(comps, l);
+  } else if (cat == CAT_GPU) {
+    // 3 rows: tabs, profile picker, Reset stability
+    addTuneSelect(comps);
+    bool tripped = pcStat("pc.tune_unstable") >= 1;
+    l.add("Reset stability", "tune_stable", tripped ? 4 : 2);
     addButtonGrid(comps, l);
   } else if (cat == CAT_MON) {
     // 5 rows: tabs, target, brightness, then power: each monitor, All on / off
@@ -1501,6 +1572,100 @@ static bool aiButton(const char *cid, const char *id, const char *token, bool st
   return true;
 }
 
+// PC GPU Tuning tab (PcHwCtl `tune`, docs/ipc.md#gpu-tuning there). The
+// profile names come from the PC in pieces (pc.tune_list0..n-1, "|" between
+// names: a text stat holds 120 bytes); "stock" is the driver's defaults.
+static int tuneProfiles(char *buf, size_t cap, const char *names[], int maxNames) {
+  buf[0] = 0;
+  float nf = pcStat("pc.tune_list_n");
+  int n = isnan(nf) ? 0 : (int)nf;
+  size_t len = 0;
+  for (int i = 0; i < n && i < 4; i++) {
+    char k[20];
+    snprintf(k, sizeof k, "pc.tune_list%d", i);
+    if (len && len + 1 < cap) buf[len++] = '|';
+    pcTextCopy(k, buf + len, cap - len);
+    len = strlen(buf);
+  }
+  int count = 0;
+  for (char *p = buf; *p && count < maxNames;) {
+    names[count++] = p;
+    char *bar = strchr(p, '|');
+    if (!bar) break;
+    *bar = 0;
+    p = bar + 1;
+  }
+  return count;
+}
+
+static void addTuneSelect(cJSON *comps) {
+  static char buf[4 * 121 + 4];   // the panel is built on the bot task only
+  const char *names[25];          // a Discord select holds 25 options
+  int n = tuneProfiles(buf, sizeof buf, names, 25);
+  char cur[121], ph[100];
+  pcTextCopy("pc.tune_profile", cur, sizeof cur);
+  if (!n) {
+    snprintf(ph, sizeof ph, "No profile list from the PC yet");
+  } else {
+    snprintf(ph, sizeof ph, "Profile: %.80s", *cur ? cur : "?");
+  }
+  cJSON *sel = cJSON_CreateObject();
+  cJSON_AddNumberToObject(sel, "type", 3);
+  cJSON_AddStringToObject(sel, "custom_id", "tune_p");
+  cJSON_AddStringToObject(sel, "placeholder", ph);
+  cJSON *arr = cJSON_AddArrayToObject(sel, "options");
+  for (int i = 0; i < n; i++) {
+    cJSON *op = cJSON_CreateObject();
+    cJSON_AddStringToObject(op, "label", names[i]);
+    cJSON_AddStringToObject(op, "value", names[i]);
+    if (!strcmp(names[i], cur)) cJSON_AddBoolToObject(op, "default", true);
+    addItem(arr, op);
+  }
+  if (!n) {   // Discord refuses a select with no options
+    cJSON *op = cJSON_CreateObject();
+    cJSON_AddStringToObject(op, "label", "(waiting for the PC)");
+    cJSON_AddStringToObject(op, "value", "-");
+    addItem(arr, op);
+    cJSON_AddBoolToObject(sel, "disabled", true);
+  }
+  addItem(addRow(comps), sel);
+}
+
+// GPU tab picks and buttons; true when cid was one of them
+static bool tuneInteraction(const char *cid, cJSON *jVal, const char *id, const char *token, bool standing) {
+  if (strncmp(cid, "tune_", 5)) return false;
+  const char *val = jVal && cJSON_IsString(jVal) ? jVal->valuestring : "";
+  char cmd[128] = "", what[128] = "";
+  if (!strcmp(cid, "tune_p") && val[0] && strcmp(val, "-")) {
+    // only a name the PC listed: the select's value comes back from Discord
+    static char buf[4 * 121 + 4];
+    const char *names[25];
+    int n = tuneProfiles(buf, sizeof buf, names, 25);
+    for (int i = 0; i < n; i++)
+      if (!strcmp(val, names[i])) {
+        snprintf(cmd, sizeof cmd, "tune set %.100s", names[i]);
+        snprintf(what, sizeof what, "GPU profile: %.100s", names[i]);
+      }
+    if (!cmd[0]) snprintf(lastPanelResult, sizeof lastPanelResult, "Unknown profile, refresh the panel");
+  } else if (!strcmp(cid, "tune_stable")) {
+    snprintf(cmd, sizeof cmd, "tune stable");
+    snprintf(what, sizeof what, "GPU stability guard reset, profile reapplied");
+  }
+  if (cmd[0]) {
+    char reply[96];
+    bool ok = hwRun(cmd, 8000, reply, sizeof reply);   // tune set applies through ADL before it answers
+    if (ok) snprintf(lastPanelResult, sizeof lastPanelResult, "%.110s", what);
+    else snprintf(lastPanelResult, sizeof lastPanelResult, "%.56s failed: %.56s", what, !strncmp(reply, "err ", 4) ? reply + 4 : reply);
+    logMsg("discord: %s -> %s", cmd, reply);
+    if (ok) {
+      discordPost(DC_PC, "PC GPU Tuning", what, 0xED7D31);
+      panelRefreshLater(standing, token);
+    }
+  }
+  sendPanelResponse(id, token, 7, standing, PANEL_NORMAL, lastPanelResult);
+  return true;
+}
+
 // Fan tab selects and buttons; true when cid was one of them
 static bool fanInteraction(const char *cid, cJSON *jVal, const char *id, const char *token, bool standing) {
   if (strncmp(cid, "fan_", 4)) return false;
@@ -1751,6 +1916,7 @@ static void onInteraction(cJSON *d) {
       return;
     }
     if (fanInteraction(cid, jVal, id, token, standing)) return;
+    if (tuneInteraction(cid, jVal, id, token, standing)) return;
     if (monInteraction(cid, jVal, id, token, standing)) return;
     if (jVal && cJSON_IsString(jVal) && !strncmp(cid, "rgb_", 4)) {
       // RGB tab picks: the footer says whether PcHwCtl took it; the new state
