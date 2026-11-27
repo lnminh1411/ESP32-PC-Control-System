@@ -410,9 +410,27 @@ static void leaveCheck(uint32_t now) {
   static int8_t atHome = -1;   // -1: not known yet
   double hLat, hLon;
   if (!owntracksEnabled() || !owntracksValid() || !weatherHomeLocation(&hLat, &hLon)) return;
-  double d = owntracksDistanceTo(hLat, hLon);
-  if (d < 0) return;
+  static uint32_t farTst;      // a first far fix, waiting for a newer one to agree (0 = none)
+  double d;
+  uint32_t acc = 0, tst = 0;
+  bool replay = false;
+  if (!owntracksSnapshot(hLat, hLon, &d, &acc, &tst, &replay)) return;   // one fix, read whole
   bool home = d <= NIGHT_LEAVE_KM;
+  // a replay (saved while the phone was offline) or a vague fix never counts
+  // as leaving: the state stays as it was until a fix that can say so
+  if (!home && (replay || acc > OWNTRACKS_SWITCH_ACC_M)) return;
+  if (home) farTst = 0;
+  // one far fix could be a wrong one (a Wi-Fi location filed elsewhere): the
+  // phone is asked, and leaving needs a second, newer far fix
+  if (!home && atHome == 1 && (!farTst || tst <= farTst)) {
+    if (!farTst) {
+      farTst = tst ? tst : 1;
+      logMsg("night: phone %.2f km from home (acc %u m), asking it to confirm before counting it as leaving", d, (unsigned)acc);
+      owntracksAskNow();
+    }
+    return;
+  }
+  farTst = 0;
   bool left = atHome == 1 && !home;
   atHome = home ? 1 : 0;
   if (!left) return;

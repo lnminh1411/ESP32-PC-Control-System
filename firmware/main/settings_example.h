@@ -295,6 +295,9 @@
 #define OWNTRACKS_HOME_KM 1.0                     // phone within this of home = at home (one weather engine)
 #define OWNTRACKS_AWAY_KM 1.5                     // ...and away only past this (a margin: no flapping at the line)
 #define OWNTRACKS_SWITCH_ACC_M 500                // a fix vaguer than this (m) doesn't switch home / away
+#define OWNTRACKS_SETTLE_S 5                      // a fix counts once no newer one came for this long: a burst (the phone back online) collapses to its newest
+#define OWNTRACKS_SETTLE_MAX_S 30                 // ...but a steady stream counts its newest after this long
+#define OWNTRACKS_REPLAY_S 120                    // a fix recorded this long before it arrived is a replay: the away and leave-home rules never switch to away on it
 
 // ---- PC helper (ESP32-Helper.exe; build.cmd turns HOST_* into C#, the sensor map stays in stats.ini) ----
 #define HOST_LASSO_INI "C:\\ProgramData\\ProcessLasso\\config\\prolasso.ini"  // Process Lasso config the night profile rewrites (original kept as .esp32-night)

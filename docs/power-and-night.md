@@ -149,9 +149,17 @@ displays-off doesn't use the camera and still applies.
 The phone going beyond 200 m turns the displays off, at any hour; back within
 180 m (`PRESENCE_HOME_KM`, a margin so a fix on the line doesn't flap) turns
 them on, unless night mode wants them off. A fix vaguer than 150 m
-(`PRESENCE_ACC_M`) switches neither way, and no valid fix counts as home. Input
-on the PC while away gives the displays back until 5 min pass without input
+(`PRESENCE_ACC_M`) switches neither way, a replay (a fix that arrived 2 min or
+more after the phone took it, `OWNTRACKS_REPLAY_S`, [weather.md](weather.md))
+never switches to away, and no valid fix counts as home. Input on the PC while
+away gives the displays back until 5 min pass without input
 (`PRESENCE_AWAY_IDLE_S`): a dead phone must not leave you at a dark screen.
+The same holds when the phone goes away while the PC is in use (input in the
+last 5 min): the displays stay on until 5 min pass without input, so a wrong
+fix while you type doesn't blank the screens. The lock and alert below then
+also wait: the board asks the phone for a fresh fix, and only a newer fix that
+is still away arms them (or 5 min without input, after which whoever comes
+next counts).
 
 Someone using the PC while the phone is away: two `yes` in a row (the second
 is the next 10 s check; PcHwCtl answers a call within 10 s of a check with that
@@ -207,7 +215,10 @@ phone engine's location) goes from within 1 km of home to beyond it
 sleep is woken and hibernated; a PC that is on is hibernated only if nobody
 used it for 5 min (`NIGHT_LEAVE_IDLE_S`), else a post says it was left on. A PC
 that is off for another reason is left alone. It needs a home (`weather home`)
-and a valid phone fix (12 h, `OWNTRACKS_MAX_AGE_S`). A hibernated PC stays so until it is powered
+and a valid phone fix (12 h, `OWNTRACKS_MAX_AGE_S`). A replay (`OWNTRACKS_REPLAY_S`) or a
+fix vaguer than 500 m (`OWNTRACKS_SWITCH_ACC_M`) never counts as leaving, and
+one far fix isn't enough: the board logs it, asks the phone for a fresh fix,
+and counts the leaving when a newer fix is still beyond 1 km. A hibernated PC stays so until it is powered
 on. When the PC comes back the board sends its night state at once,
 so the day config is back right after power-on. Night mode posts its own
 sleep, wake and hibernate messages; for 3.5 min after each of its requests the

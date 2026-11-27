@@ -17,6 +17,7 @@
 #include "net.h"
 #include "settings_or_example.h"
 #include "sys.h"
+#include "weather.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -25,12 +26,26 @@
 static esp_mqtt_client_handle_t mqttClient;
 static SemaphoreHandle_t locMutex;
 
-static double phoneLat;
-static double phoneLon;
-static uint32_t phoneTst;
-static uint32_t phoneAcc;
-static uint32_t phoneReceivedMs;
-static bool hasLocation;
+// A fix counts (cur) once no newer one came for OWNTRACKS_SETTLE_S, or
+// OWNTRACKS_SETTLE_MAX_S after the first of a steady stream: a phone back
+// online sends what it saved while offline in a burst, oldest first, and only
+// the newest says where it is now. Every reader settles first (settle()), so
+// none acts on a fix inside a burst.
+struct Fix {
+  double lat, lon;
+  uint32_t tst;    // when the phone took it (epoch s)
+  uint32_t acc;    // m, 0 = not given
+  uint32_t rxMs;   // when it reached the board
+  uint32_t lagS;   // arrival minus tst: how old it was when it came (LAG_UNKNOWN: the clock was not set yet)
+  char conn;       // 'w' Wi-Fi, 'm' mobile, 'o' offline, 0 = not given
+  char trig;       // OwnTracks "t": p ping, c region, b beacon, r reportLocation, u manual, t timer, v visit; 0 = moved
+};
+static constexpr uint32_t LAG_UNKNOWN = UINT32_MAX;
+static Fix cur, pend;
+static volatile bool hasLocation;   // cur is set
+static volatile bool hasPending;    // pend waits to settle
+static uint32_t pendFirstMs;        // the first fix of the burst in pend
+static uint32_t pendCount;          // fixes in that burst
 static bool clientStarted;
 static volatile bool connected;
 static char devTopic[80];     // the phone's own topic, owntracks/<user>/<device>, from its location messages
@@ -140,24 +155,40 @@ static void takeLocation(cJSON *root, esp_mqtt_event_handle_t event) {
   if (!jlat || !jlon || !jtst || !cJSON_IsNumber(jlat) || !cJSON_IsNumber(jlon) || !cJSON_IsNumber(jtst) ||
       !(fabs(jlat->valuedouble) <= 90.0) || !(fabs(jlon->valuedouble) <= 180.0)) return;   // NaN fails too
   uint32_t tst = (uint32_t)(jtst->valuedouble > 0.0 ? jtst->valuedouble : 0.0);
-  if (hasLocation && tst < phoneTst) {   // an older fix replayed (a retained or recorded message)
-    logMsg("owntracks: fix older than the last one, ignored");
+  cJSON *jconn = cJSON_GetObjectItem(root, "conn");
+  cJSON *jtrig = cJSON_GetObjectItem(root, "t");
+  Fix f = {};
+  f.lat = jlat->valuedouble;
+  f.lon = jlon->valuedouble;
+  f.tst = tst;
+  f.acc = (jacc && cJSON_IsNumber(jacc) && jacc->valuedouble > 0.0) ? (uint32_t)fmin(jacc->valuedouble, 4e9) : 0;
+  f.rxMs = nowMs();
+  time_t now = time(nullptr);
+  f.lagS = now < 1700000000 ? LAG_UNKNOWN : (tst && (time_t)tst < now) ? (uint32_t)(now - tst) : 0;
+  f.conn = jconn && cJSON_IsString(jconn) ? jconn->valuestring[0] : 0;
+  f.trig = jtrig && cJSON_IsString(jtrig) ? jtrig->valuestring[0] : 0;
+
+  if (locMutex) xSemaphoreTake(locMutex, portMAX_DELAY);
+  bool have = hasPending || hasLocation;
+  uint32_t newest = hasPending ? pend.tst : cur.tst;
+  if (have && tst <= newest) {   // older (a recorded message), or the same one again (the retained copy on each reconnect)
+    if (locMutex) xSemaphoreGive(locMutex);
+    if (tst < newest) logMsg("owntracks: fix older than the last one, ignored");
     return;
   }
-  if (locMutex) xSemaphoreTake(locMutex, portMAX_DELAY);
-  phoneLat = jlat->valuedouble;
-  phoneLon = jlon->valuedouble;
-  phoneTst = tst;
-  phoneAcc = (jacc && cJSON_IsNumber(jacc)) ? (uint32_t)jacc->valuedouble : 0;
-  phoneReceivedMs = nowMs();
-  hasLocation = true;
+  if (!hasPending) {
+    pendFirstMs = f.rxMs;
+    pendCount = 0;
+  }
+  pend = f;
+  pendCount++;
+  hasPending = true;
   // the device's topic: its /cmd subtopic takes reportLocation
   if (event->topic && event->topic_len > 0 && event->topic_len < (int)sizeof devTopic) {
     memcpy(devTopic, event->topic, event->topic_len);
     devTopic[event->topic_len] = 0;
   }
   if (locMutex) xSemaphoreGive(locMutex);
-  logMsg("owntracks: location updated (acc %u m)", (unsigned)phoneAcc);
   if (askPending && devTopic[0]) {   // a joined message's last piece has no topic: never "/cmd"
     // answered (or moved): take the retained command off the broker
     char t[96];
@@ -297,11 +328,113 @@ bool owntracksEnabled() {
   return MQTT_URI[0] != '\0';
 }
 
-bool owntracksValid() {
+static const char *connName(char c) {
+  switch (c) {
+    case 'w': return "Wi-Fi";
+    case 'm': return "mobile data";
+    case 'o': return "offline";
+    default: return "conn not given";
+  }
+}
+
+static const char *trigName(char c) {
+  switch (c) {
+    case 0: return "moved";
+    case 'p': return "ping";
+    case 'c': return "region";
+    case 'b': return "beacon";
+    case 'r': return "asked by the board";
+    case 'u': return "sent by hand";
+    case 't': return "timer";
+    case 'v': return "visit";
+    default: return "other trigger";
+  }
+}
+
+// How old a fix was when it arrived. A fix that came before the clock was
+// set gets it once the clock is; until then it is unknown (LAG_UNKNOWN)
+static uint32_t lagOf(const Fix &f) {
+  if (f.lagS != LAG_UNKNOWN) return f.lagS;
+  time_t now = time(nullptr);
+  if (now < 1700000000) return LAG_UNKNOWN;
+  int64_t arrived = (int64_t)now - (int64_t)((nowMs() - f.rxMs) / 1000);
+  return arrived > (int64_t)f.tst ? (uint32_t)(arrived - f.tst) : 0;
+}
+
+// A replay (a fix the phone saved while offline, or the broker's retained
+// copy) or one whose age can't be told yet: never switches anything to away
+static bool isReplay(const Fix &f) {
+  uint32_t lag = lagOf(f);
+  return lag == LAG_UNKNOWN || lag >= OWNTRACKS_REPLAY_S;
+}
+
+// The fix in flight becomes the one everyone reads once it has settled
+static void settle() {
+  if (!hasPending) return;
+  Fix f;
+  uint32_t n = 0;
+  bool due = false;
+  if (locMutex) xSemaphoreTake(locMutex, portMAX_DELAY);
+  uint32_t now = nowMs();   // under the lock: never before a pend.rxMs stored by the MQTT task
+  if (hasPending && (now - pend.rxMs >= OWNTRACKS_SETTLE_S * 1000UL || now - pendFirstMs >= OWNTRACKS_SETTLE_MAX_S * 1000UL)) {
+    cur = pend;
+    hasLocation = true;
+    hasPending = false;
+    f = pend;
+    n = pendCount;
+    due = true;
+  }
+  if (locMutex) xSemaphoreGive(locMutex);
+  if (!due) return;
+  // distance from home only: positions never go to the log
+  char dist[32], age[24], burst[24] = "";
+  double hLat, hLon, km = -1.0;
+  if (weatherHomeLocation(&hLat, &hLon)) {
+    km = haversineKm(hLat, hLon, f.lat, f.lon);
+    snprintf(dist, sizeof dist, "%.2f km from home", km);
+  } else {
+    snprintf(dist, sizeof dist, "no home set");
+  }
+  uint32_t lag = lagOf(f);
+  if (lag != LAG_UNKNOWN) snprintf(age, sizeof age, "%lu s old", (unsigned long)lag);
+  else snprintf(age, sizeof age, "age unknown");
+  if (n > 1) snprintf(burst, sizeof burst, ", newest of %lu", (unsigned long)n);
+  bool replay = isReplay(f);
+  logMsg("owntracks: location updated (acc %u m, %s, %s, %s, %s%s%s)", (unsigned)f.acc, dist, connName(f.conn),
+         trigName(f.trig), age, burst, replay ? ", replay: never switches to away" : "");
+  // a replay away from home can't switch to away: ask for a live fix that can
+  // (at most once a minute)
+  if (replay && km > PRESENCE_AWAY_KM && (!lastAskMs || nowMs() - lastAskMs >= 60000)) owntracksAskNow();
+}
+
+bool owntracksReplay() {
+  settle();
   if (!hasLocation) return false;
   if (locMutex) xSemaphoreTake(locMutex, portMAX_DELAY);
-  uint32_t tst = phoneTst;
-  uint32_t rxMs = phoneReceivedMs;
+  Fix f = cur;
+  if (locMutex) xSemaphoreGive(locMutex);
+  return isReplay(f);
+}
+
+bool owntracksSnapshot(double homeLat, double homeLon, double *km, uint32_t *acc, uint32_t *tst, bool *replay) {
+  settle();
+  if (!hasLocation) return false;
+  if (locMutex) xSemaphoreTake(locMutex, portMAX_DELAY);
+  Fix f = cur;
+  if (locMutex) xSemaphoreGive(locMutex);
+  if (km) *km = haversineKm(homeLat, homeLon, f.lat, f.lon);
+  if (acc) *acc = f.acc;
+  if (tst) *tst = f.tst;
+  if (replay) *replay = isReplay(f);
+  return true;
+}
+
+bool owntracksValid() {
+  settle();
+  if (!hasLocation) return false;
+  if (locMutex) xSemaphoreTake(locMutex, portMAX_DELAY);
+  uint32_t tst = cur.tst;
+  uint32_t rxMs = cur.rxMs;
   if (locMutex) xSemaphoreGive(locMutex);
 
   time_t now = time(nullptr);
@@ -313,21 +446,23 @@ bool owntracksValid() {
 }
 
 bool owntracksGetLocation(double *lat, double *lon, uint32_t *tst, uint32_t *acc) {
+  settle();
   if (!hasLocation) return false;
   if (locMutex) xSemaphoreTake(locMutex, portMAX_DELAY);
-  if (lat) *lat = phoneLat;
-  if (lon) *lon = phoneLon;
-  if (tst) *tst = phoneTst;
-  if (acc) *acc = phoneAcc;
+  if (lat) *lat = cur.lat;
+  if (lon) *lon = cur.lon;
+  if (tst) *tst = cur.tst;
+  if (acc) *acc = cur.acc;
   if (locMutex) xSemaphoreGive(locMutex);
   return true;
 }
 
 uint32_t owntracksAgeSec() {
+  settle();
   if (!hasLocation) return UINT32_MAX;
   if (locMutex) xSemaphoreTake(locMutex, portMAX_DELAY);
-  uint32_t tst = phoneTst;
-  uint32_t rxMs = phoneReceivedMs;
+  uint32_t tst = cur.tst;
+  uint32_t rxMs = cur.rxMs;
   if (locMutex) xSemaphoreGive(locMutex);
 
   time_t now = time(nullptr);
@@ -338,10 +473,11 @@ uint32_t owntracksAgeSec() {
 }
 
 double owntracksDistanceTo(double homeLat, double homeLon) {
+  settle();
   if (!hasLocation) return -1.0;
   if (locMutex) xSemaphoreTake(locMutex, portMAX_DELAY);
-  double pLat = phoneLat;
-  double pLon = phoneLon;
+  double pLat = cur.lat;
+  double pLon = cur.lon;
   if (locMutex) xSemaphoreGive(locMutex);
 
   return haversineKm(homeLat, homeLon, pLat, pLon);

@@ -649,6 +649,15 @@
 #ifndef OWNTRACKS_SWITCH_ACC_M
 #define OWNTRACKS_SWITCH_ACC_M 500                // a fix vaguer than this (m) doesn't switch home / away
 #endif
+#ifndef OWNTRACKS_SETTLE_S
+#define OWNTRACKS_SETTLE_S 5                      // a fix counts once no newer one came for this long: a burst (the phone back online) collapses to its newest
+#endif
+#ifndef OWNTRACKS_SETTLE_MAX_S
+#define OWNTRACKS_SETTLE_MAX_S 30                 // ...but a steady stream counts its newest after this long
+#endif
+#ifndef OWNTRACKS_REPLAY_S
+#define OWNTRACKS_REPLAY_S 120                    // a fix recorded this long before it arrived is a replay: the away and leave-home rules never switch to away on it
+#endif
 
 // ---- PC helper (ESP32-Helper.exe; build.cmd turns HOST_* into C#, the sensor map stays in stats.ini) ----
 #ifndef HOST_LASSO_INI

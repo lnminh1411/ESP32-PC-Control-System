@@ -48,6 +48,7 @@ static volatile bool enabled = true;     // the camera checks and what follows f
 static bool enabledLoaded;
 
 static int yesRun;                       // someone seen while away, in a row (unknown doesn't end it)
+static uint32_t flipTst;                 // the fix that went away while the PC was in use: lock and alert wait for a newer one (0 = none)
 static uint32_t alertedMs, alertPendingMs;
 
 static bool idleKnown(float *idle) {
@@ -70,6 +71,17 @@ static bool pcUsed() {
 static void intruderCheck(uint32_t now) {
   static bool roomLogged;
   if (!away) { yesRun = 0; roomLogged = false; return; }
+  if (flipTst) {   // one fix said away while someone typed: a second one must agree first
+    uint32_t tst = 0;
+    owntracksGetLocation(nullptr, nullptr, &tst, nullptr);
+    if (simAway >= 0 || tst > flipTst) {
+      flipTst = 0;
+      logMsg("presence: a newer fix agrees the phone is away: lock and alert armed");
+    } else {
+      yesRun = 0;
+      return;
+    }
+  }
   if (seen == PRES_NOBODY) yesRun = 0;
   if (seen != PRES_SOMEONE) return;
   if (yesRun < 2) yesRun++;
@@ -197,31 +209,39 @@ static void readCheck() {
 }
 
 // Home under PRESENCE_HOME_KM, away over PRESENCE_AWAY_KM, the last answer
-// between; a vague fix switches neither way. No valid fix: not away.
+// between; a vague fix switches neither way, and a replay (a fix the phone
+// saved while offline, OWNTRACKS_REPLAY_S late) never switches to away. No
+// valid fix: not away.
 static void phoneFollow() {
   bool was = away, is = was;
-  double lat, lon;
+  double lat, lon, d = -1.0;
+  uint32_t acc = 0, tst = 0;
+  bool replay = false;
   if (simAway >= 0) is = simAway;
-  else if (!owntracksEnabled() || !owntracksValid() || !weatherHomeLocation(&lat, &lon)) is = false;
-  else {
-    double d = owntracksDistanceTo(lat, lon);
-    uint32_t acc = 0;
-    owntracksGetLocation(nullptr, nullptr, nullptr, &acc);
-    if (d >= 0 && acc <= PRESENCE_ACC_M) {
-      if (d > PRESENCE_AWAY_KM) is = true;
-      else if (d < PRESENCE_HOME_KM) is = false;
-    }
+  else if (!owntracksEnabled() || !owntracksValid() || !weatherHomeLocation(&lat, &lon) ||
+           !owntracksSnapshot(lat, lon, &d, &acc, &tst, &replay)) is = false;
+  else if (acc <= PRESENCE_ACC_M) {   // distance, accuracy and replay from one and the same fix
+    if (d > PRESENCE_AWAY_KM && !replay) is = true;
+    else if (d < PRESENCE_HOME_KM) is = false;
   }
   if (is == was) return;
   away = is;
-  logMsg("presence: phone %s", is ? "away from home" : "back home");
+  // someone using the PC as the phone goes away (a wrong fix, or a guest):
+  // the displays stay on until PRESENCE_AWAY_IDLE_S without input, as for
+  // input after going away
+  float idle;
+  bool inUse = is && idleKnown(&idle) && idle < PRESENCE_AWAY_IDLE_S;
+  if (inUse) logMsg("presence: phone away from home, PC in use: displays stay on until %d min without input; lock and alert wait for a second fix", PRESENCE_AWAY_IDLE_S / 60);
+  else logMsg("presence: phone %s", is ? "away from home" : "back home");
+  flipTst = inUse && simAway < 0 ? (tst ? tst : 1) : 0;
+  if (flipTst) owntracksAskNow();   // the confirming fix, now rather than when the phone next moves
   if (is) {   // the away rule takes the displays; low power mode stays
     deskOff = false;
     nobodySinceMs = 0;
   } else {
     deskBack("with you back home");
   }
-  awayInput = false;
+  awayInput = inUse;
   yesRun = 0;
   alertPendingMs = alertedMs = 0;
 }
@@ -248,6 +268,7 @@ static void displaysFollow(uint32_t now) {
     }
   }
   if (awayInput && known && idle >= PRESENCE_AWAY_IDLE_S) awayInput = false;
+  if (flipTst && known && idle >= PRESENCE_AWAY_IDLE_S) flipTst = 0;   // left alone: whoever comes next counts
   if (deskOff != nativeOff && pcReachable() && (!nativeTryMs || now - nativeTryMs >= 30000)) {
     const char *cmd = deskOff ? "power all sleep" : "power all wake";
     const char *err = nullptr;
