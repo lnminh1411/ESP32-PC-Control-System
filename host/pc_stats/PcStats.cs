@@ -1931,7 +1931,7 @@ partial class PcStats : ServiceBase {
       }
 
       string token = null;
-      long expiresAt = 0;
+      long expiresAt = 0, refreshExpiresAt = 0;
       string planText = "";
       try {
         string json;
@@ -1940,7 +1940,8 @@ partial class PcStats : ServiceBase {
           json = reader.ReadToEnd();
         }
         var dict = Json.ParseObject(json);
-        if (dict != null && dict.ContainsKey("claudeAiOauth") && dict["claudeAiOauth"] is Dictionary<string, object>) {
+        if (dict == null) throw new FormatException();
+        if (dict.ContainsKey("claudeAiOauth") && dict["claudeAiOauth"] is Dictionary<string, object>) {
           var oauth = (Dictionary<string, object>)dict["claudeAiOauth"];
           if (oauth.ContainsKey("accessToken") && oauth["accessToken"] != null) {
             token = oauth["accessToken"].ToString();
@@ -1948,13 +1949,18 @@ partial class PcStats : ServiceBase {
           if (oauth.ContainsKey("expiresAt") && oauth["expiresAt"] != null) {
             expiresAt = ConvertToLong(oauth["expiresAt"]);
           }
+          if (oauth.ContainsKey("refreshTokenExpiresAt") && oauth["refreshTokenExpiresAt"] != null) {
+            refreshExpiresAt = ConvertToLong(oauth["refreshTokenExpiresAt"]);
+          }
           planText = ExtractPlanName(oauth);
         }
       } catch (Exception) {
+        // unreadable or half-written (another process rewriting it): not a
+        // sign-out, so not "no_credentials" (the board shows that as one); soon again
         lock (syncLock) {
-          currentError = "no_credentials";
+          currentError = "cred_unreadable";
         }
-        return LiveMs;
+        return Math.Min(LiveMs, 5000);
       }
 
       if (string.IsNullOrEmpty(token)) {
@@ -1966,8 +1972,11 @@ partial class PcStats : ServiceBase {
 
       long nowEpochMs = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
       if (expiresAt > 0 && expiresAt <= nowEpochMs) {
+        // signed_out: no refresh will come (the refresh token expired, or the
+        // user half's keep-alive was refused); token_expired: one is due
+        bool dead = (refreshExpiresAt > 0 && refreshExpiresAt <= nowEpochMs) || HelperClaudeRefused();
         lock (syncLock) {
-          currentError = "token_expired";
+          currentError = dead ? "signed_out" : "token_expired";
           if (!string.IsNullOrEmpty(planText)) currentPlan = planText;
         }
         return LiveMs;
@@ -2016,6 +2025,13 @@ partial class PcStats : ServiceBase {
       } finally {
         lock (syncLock) { currentLiveCancel = null; }
       }
+    }
+
+    static bool HelperClaudeRefused() {
+      string[] feed = GetHelperFeed("agy");
+      if (feed == null) return false;
+      foreach (string l in feed) if (l == "agy.claude_refused=1") return true;
+      return false;
     }
 
     static string ExtractPlanName(Dictionary<string, object> oauth) {

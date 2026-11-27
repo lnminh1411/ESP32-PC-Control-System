@@ -1237,41 +1237,58 @@ static void drawAiUsage(LGFX_Sprite &c) {
   if (!strncmp(cPlan, "Claude ", 7)) cPlan += 7;   // the card already says CLAUDE
   drawChip(c, 228, 8, cPlan[0] ? cPlan : "Pro", C_CLAUDE, 0x0000, true);
 
-  c.setFont(fontSmall());
-  c.setTextColor(C_DIM);
-  c.setTextDatum(lgfx::textdatum_t::top_left);
-  c.drawString("Session Remaining", 12, 32);
-
-  // both cards show what is left; colour still follows how much is used
-  double sPct = pcStat("claude.s_pct");
+  // The helper's claude.err: a dead sign-in shows as such, not as the last
+  // numbers it fetched (they stop updating and their resets run down to 0)
   char buf[48];
-  if (isnan(sPct)) snprintf(buf, sizeof(buf), "--");
-  else snprintf(buf, sizeof(buf), "%.0f%%", 100.0 - sPct);
-  c.setFont(fontBody());
-  c.setTextColor(sev(sPct, QUOTA_SESSION_WARN_PCT, QUOTA_SESSION_BAD_PCT));
-  c.setTextDatum(lgfx::textdatum_t::top_right);
-  c.drawString(buf, 228, 30);
+  const char *cErr = pcText("claude.err");
+  const char *outMsg = !strcmp(cErr, "signed_out") ? "Sign-in expired"
+                     : !strcmp(cErr, "not_logged_in") ? "Signed out"
+                     : !strcmp(cErr, "no_credentials") ? "Not signed in" : nullptr;
+  if (outMsg) {
+    c.setFont(fontBody());
+    c.setTextColor(C_WARN);
+    c.setTextDatum(lgfx::textdatum_t::middle_center);
+    c.drawString(outMsg, 120, 62);
+    c.setFont(fontSmall());
+    c.setTextColor(C_FAINT);
+    c.drawString("Run: claude auth login", 120, 92);
+  } else {
 
-  drawBar(c, 12, 52, 216, 6, isnan(sPct) ? 0.0f : (float)(1.0 - sPct / 100.0), C_CLAUDE);
+    c.setFont(fontSmall());
+    c.setTextColor(C_DIM);
+    c.setTextDatum(lgfx::textdatum_t::top_left);
+    c.drawString("Session Remaining", 12, 32);
 
-  drawReset(c, "claude.s_reset_ts", false, 12, 62, 216);
+    // both cards show what is left; colour still follows how much is used
+    double sPct = pcStat("claude.s_pct");
+    if (isnan(sPct)) snprintf(buf, sizeof(buf), "--");
+    else snprintf(buf, sizeof(buf), "%.0f%%", 100.0 - sPct);
+    c.setFont(fontBody());
+    c.setTextColor(sev(sPct, QUOTA_SESSION_WARN_PCT, QUOTA_SESSION_BAD_PCT));
+    c.setTextDatum(lgfx::textdatum_t::top_right);
+    c.drawString(buf, 228, 30);
 
-  c.setFont(fontSmall());
-  c.setTextColor(C_DIM);
-  c.setTextDatum(lgfx::textdatum_t::top_left);
-  c.drawString("Weekly Remaining", 12, 84);
+    drawBar(c, 12, 52, 216, 6, isnan(sPct) ? 0.0f : (float)(1.0 - sPct / 100.0), C_CLAUDE);
 
-  double wPct = pcStat("claude.w_pct");
-  if (isnan(wPct)) snprintf(buf, sizeof(buf), "--");
-  else snprintf(buf, sizeof(buf), "%.0f%%", 100.0 - wPct);
-  c.setFont(fontBody());
-  c.setTextColor(sev(wPct, QUOTA_WEEKLY_WARN_PCT, QUOTA_WEEKLY_BAD_PCT));
-  c.setTextDatum(lgfx::textdatum_t::top_right);
-  c.drawString(buf, 228, 82);
+    drawReset(c, "claude.s_reset_ts", false, 12, 62, 216);
 
-  drawBar(c, 12, 104, 216, 6, isnan(wPct) ? 0.0f : (float)(1.0 - wPct / 100.0), C_CLAUDE);
+    c.setFont(fontSmall());
+    c.setTextColor(C_DIM);
+    c.setTextDatum(lgfx::textdatum_t::top_left);
+    c.drawString("Weekly Remaining", 12, 84);
 
-  drawReset(c, "claude.w_reset_ts", true, 12, 114, 216);
+    double wPct = pcStat("claude.w_pct");
+    if (isnan(wPct)) snprintf(buf, sizeof(buf), "--");
+    else snprintf(buf, sizeof(buf), "%.0f%%", 100.0 - wPct);
+    c.setFont(fontBody());
+    c.setTextColor(sev(wPct, QUOTA_WEEKLY_WARN_PCT, QUOTA_WEEKLY_BAD_PCT));
+    c.setTextDatum(lgfx::textdatum_t::top_right);
+    c.drawString(buf, 228, 82);
+
+    drawBar(c, 12, 104, 216, 6, isnan(wPct) ? 0.0f : (float)(1.0 - wPct / 100.0), C_CLAUDE);
+
+    drawReset(c, "claude.w_reset_ts", true, 12, 114, 216);
+  }
 
   // Antigravity card: same layout as Claude's (the PC sends remaining %)
   drawCard(c, 4, 138, 232, 130);

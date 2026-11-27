@@ -120,8 +120,15 @@ static partial class AgyQuota {
   // ---- Claude Code token keep-alive ----
   const double ClaudeRefreshLeadMin = 10;      // the CLI only refreshes a token close to expiry
   const double ClaudeRetryMin = 5;             // between attempts while it keeps failing
+  const double ClaudeRefusedRetryH = 6;        // a refused refresh token: try again only this rarely
   static DateTime lastClaudeAttemptUtc = DateTime.MinValue;
   static DateTime lastRefreshWarnUtc = DateTime.MinValue;
+  static DateTime expiredLoggedFor = DateTime.MinValue;   // the refreshTokenExpiresAt last logged as expired
+  // The token server refused the refresh token (400/401): signed out. Cleared
+  // by a refresh that works, or when .credentials.json changes (a new login).
+  // The service learns it from agy.claude_refused in the agy feed.
+  static volatile bool claudeRefused;
+  static DateTime claudeRefusedMtimeUtc = DateTime.MinValue;
 
   // expiresAt / refreshTokenExpiresAt (UTC) from .credentials.json; false if unreadable
   static bool ReadClaudeExpiry(out DateTime accessUtc, out DateTime refreshUtc) {
@@ -148,18 +155,33 @@ static partial class AgyQuota {
   const string ClaudeClientId = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";   // Claude Code's public client
 
   static void ClaudeKeepAlive() {
+    if (pendingOauth != null) { WritePendingClaudeToken(); return; }
     DateTime accessUtc, refreshUtc;
     if (!ReadClaudeExpiry(out accessUtc, out refreshUtc)) return;
     DateTime now = DateTime.UtcNow;
+    DateTime mtime = ClaudeCredMtime();
 
+    if (claudeRefused && mtime != claudeRefusedMtimeUtc) {
+      claudeRefused = false;
+      Log("claude: .credentials.json changed, refreshing again");
+    }
+    // An expired refresh token can't be refreshed: say so once, then wait for a new login
+    if (refreshUtc != DateTime.MinValue && refreshUtc <= now) {
+      if (refreshUtc != expiredLoggedFor) {
+        expiredLoggedFor = refreshUtc;
+        Log("claude: sign-in expired " + refreshUtc.ToLocalTime().ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture) +
+            " -- run `claude auth login`");
+      }
+      return;
+    }
     if (refreshUtc != DateTime.MinValue && refreshUtc - now < TimeSpan.FromDays(2) && now - lastRefreshWarnUtc > TimeSpan.FromHours(12)) {
       lastRefreshWarnUtc = now;
       Log("claude: refresh token expires " + refreshUtc.ToLocalTime().ToString("ddd HH:mm", CultureInfo.InvariantCulture) +
           " -- run `claude auth login` before then");
     }
-    if (pendingOauth != null) { WritePendingClaudeToken(); return; }
     if (accessUtc - now > TimeSpan.FromMinutes(ClaudeRefreshLeadMin)) return;
     if (now - lastClaudeAttemptUtc < TimeSpan.FromMinutes(ClaudeRetryMin)) return;
+    if (claudeRefused && now - lastClaudeAttemptUtc < TimeSpan.FromHours(ClaudeRefusedRetryH)) return;
 
     // The refresh token rotates: a refresh lost halfway leaves only a dead
     // token behind. So no attempt while the PC is offline, and a network
@@ -183,8 +205,14 @@ static partial class AgyQuota {
         Log("claude: token refresh cut off (" + ex.GetType().Name + "), retrying in " + retryWaitS[attempt] + " s");
       } catch (HttpFailure ex) {
         int code = ex.Status;
-        Log("claude: token refresh failed (" + (code != 0 ? code.ToString(CultureInfo.InvariantCulture) : ex.Reason) + ")" +
-            (code == 400 || code == 401 ? " -- signed out? run `claude auth login`" : ""));
+        if (code == 400 || code == 401) {
+          claudeRefused = true;
+          claudeRefusedMtimeUtc = mtime;
+          Log("claude: token refresh refused (" + code.ToString(CultureInfo.InvariantCulture) + "): signed out -- run `claude auth login`" +
+              " (next try when .credentials.json changes, or in " + ClaudeRefusedRetryH.ToString(CultureInfo.InvariantCulture) + " h)");
+        } else {
+          Log("claude: token refresh failed (" + (code != 0 ? code.ToString(CultureInfo.InvariantCulture) : ex.Reason) + ")");
+        }
         return;
       } catch (Exception ex) {
         Log("claude: token refresh error: " + ex.GetType().Name);   // never the content
@@ -195,6 +223,14 @@ static partial class AgyQuota {
   }
 
   const string ClaudeTokenHost = "platform.claude.com";
+
+  static DateTime ClaudeCredMtime() {
+    try {
+      return File.GetLastWriteTimeUtc(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @".claude\.credentials.json"));
+    } catch (Exception) {
+      return DateTime.MinValue;
+    }
+  }
   static bool claudeOfflineLogged;
   // A refreshed token not yet written to .credentials.json (file locked):
   // the old refresh token is already dead, so this copy is the only good one
@@ -275,6 +311,7 @@ static partial class AgyQuota {
     if (resp.ContainsKey("refresh_token_expires_in") && resp["refresh_token_expires_in"] != null)
       fresh["refreshTokenExpiresAt"] = nowMs + (long)(Convert.ToDouble(resp["refresh_token_expires_in"], CultureInfo.InvariantCulture) * 1000);
 
+    claudeRefused = false;   // the server took it
     if (!WriteClaudeToken(fresh, usedRefresh)) {
       // keep it in memory and write it on the next ticks: losing it would sign us out
       pendingOauth = fresh;
@@ -1162,6 +1199,7 @@ static partial class AgyQuota {
     DateTime nowUtc = DateTime.UtcNow;
     long nowUnix = (long)(nowUtc - UnixEpoch).TotalSeconds;
     lines.Add("agy.updated=" + nowUnix.ToString(CultureInfo.InvariantCulture));
+    lines.Add("agy.claude_refused=" + (claudeRefused ? "1" : "0"));   // read by the service's ClaudeSource
 
     // agy.active: the account(s) signed in on a running client right now
     List<string> active = new List<string>();
