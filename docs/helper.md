@@ -47,7 +47,10 @@ processes:
   one. The weekly Gemini window is only shown in agy's
   own `/usage` panel, so every 10 minutes the helper runs `agy` in a pseudo
   console, types `/usage` and reads the result. It then removes the lines
-  this adds to agy's prompt history.
+  this adds to agy's prompt history. The panel shows only the signed-in
+  account, so each account keeps its own last reading (saved across
+  restarts), and the board's card follows the signed-in account
+  (`agy.active`) even when no agy client is running.
 - **Restarts, shutdowns and Windows updates** are detected by PcHwCtl (the
   System event log and the update registry keys); the service passes its
   state on as `pc.going*`, `pc.last_down*`, `pc.update_pending` and

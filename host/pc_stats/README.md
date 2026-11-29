@@ -160,7 +160,7 @@ It also keeps the last values in `C:\ProgramData\ESP32PcStats\agy_quota.txt` (th
 - **Global:**
   - `agy.live`: Count of active language server clients answering the poll
   - `agy.updated`: Unix timestamp (seconds) of the poll
-  - `agy.active`: Account(s) signed in on a running client right now, comma list, or `none` (`@t`)
+  - `agy.active`: Account(s) signed in on a running client right now, comma list; with no client running, the account agy's `/usage` panel last named (the one agy is signed in as); `none` when neither (`@t`)
 - **Per-Slot (`agy1`, `agy2`, ...):**
   - `agyN.email`: Account email address (`@t`)
   - `agyN.plan`: Plan name (e.g. `Pro`) (`@t`)
@@ -172,7 +172,7 @@ It also keeps the last values in `C:\ProgramData\ESP32PcStats\agy_quota.txt` (th
   - `agyN.flash_name`: Flash family display name (`@t`)
   - `agyN.pro_pct`, `agyN.pro_reset_s`, `agyN.pro_reset_at`, `agyN.pro_name`: Same metrics for Pro family
   - `agyN.flash_5h_pct`, `agyN.flash_5h_reset_at` (`HH:mm`), `agyN.flash_5h_reset_ts` (unix s): Gemini 5-hour window, from Google's quota API with agy's stored login (the access token is renewed in memory only)
-  - `agyN.flash_wk_pct`, `agyN.flash_wk_reset_at` (`ddd HH:mm`), `agyN.flash_wk_reset_ts`: Gemini weekly window; the weekly figure is overridden by what `agy /usage` shows (read in a ConPTY every 10 min, 1 min after a failed read)
+  - `agyN.flash_wk_pct`, `agyN.flash_wk_reset_at` (`ddd HH:mm`), `agyN.flash_wk_reset_ts`: Gemini weekly window. Both windows come from each account's own last `agy /usage` panel (read in a ConPTY every 10 min, 1 min after a failed read; agy shows only the signed-in account, so the other account keeps its last reading, saved in `C:\ProgramData\ESP32PcStats\agy_usage_seen.txt` across restarts). A window past its reset reads 100 with `reset_at` `--` and `reset_ts` 0. The quota API fills in only for an account whose panel was never read. Every key is sent each pass: the board keeps a key it stops getting
 
 ## Media Playback & Cover Art
 

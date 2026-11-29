@@ -368,6 +368,71 @@ static partial class AgyQuota {
   static string usageAccount;                    // whose panel that was
   static DateTime nextUsageUtc = DateTime.MinValue;
 
+  // agy shows only the signed-in account's /usage panel, so each account keeps
+  // what its own panel last said: after a switch the other account's card is
+  // its last real reading, not the cloud's per-model 100 % (2026-11-29: the
+  // card showed one account's session and the other's weekly). Kept across
+  // helper restarts in agy_usage_seen.txt; the cloud fills in only for an
+  // account whose panel was never read.
+  class UsageSeen { public AgyUsage.Window Week, Five; public DateTime ReadUtc; }
+  static readonly Dictionary<string, UsageSeen> usageByAccount = new Dictionary<string, UsageSeen>(StringComparer.OrdinalIgnoreCase);
+  static bool usageSeenLoaded;
+  const string UsageSeenPath = @"C:\ProgramData\ESP32PcStats\agy_usage_seen.txt";
+
+  static string UsageField(AgyUsage.Window w, bool reset) {
+    if (w == null) return "";
+    if (reset) return w.ResetUtc.HasValue ? ((long)(w.ResetUtc.Value - UnixEpoch).TotalSeconds).ToString(CultureInfo.InvariantCulture) : "";
+    return double.IsNaN(w.Pct) ? "" : w.Pct.ToString("0.0", CultureInfo.InvariantCulture);
+  }
+
+  static AgyUsage.Window UsageWindow(string pct, string reset) {
+    double v;
+    if (!double.TryParse(pct, NumberStyles.Float, CultureInfo.InvariantCulture, out v)) return null;
+    AgyUsage.Window w = new AgyUsage.Window { Pct = v };
+    long t;
+    if (long.TryParse(reset, NumberStyles.Integer, CultureInfo.InvariantCulture, out t) && t > 0) w.ResetUtc = UnixEpoch.AddSeconds(t);
+    return w;
+  }
+
+  // account, week %, week reset, 5h %, 5h reset, read (unix s); tab-separated
+  static void LoadUsageSeen() {
+    usageSeenLoaded = true;
+    if (!File.Exists(UsageSeenPath)) return;
+    foreach (string line in File.ReadAllLines(UsageSeenPath)) {
+      string[] f = line.Split('\t');
+      if (f.Length < 6 || f[0].IndexOf('@') < 0) continue;
+      long read;
+      long.TryParse(f[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out read);
+      usageByAccount[f[0]] = new UsageSeen { Week = UsageWindow(f[1], f[2]), Five = UsageWindow(f[3], f[4]), ReadUtc = UnixEpoch.AddSeconds(read) };
+    }
+  }
+
+  static void SaveUsageSeen() {
+    List<string> lines = new List<string>();
+    foreach (KeyValuePair<string, UsageSeen> kv in usageByAccount) {
+      UsageSeen u = kv.Value;
+      lines.Add(string.Join("\t", new string[] {
+        kv.Key, UsageField(u.Week, false), UsageField(u.Week, true), UsageField(u.Five, false), UsageField(u.Five, true),
+        ((long)(u.ReadUtc - UnixEpoch).TotalSeconds).ToString(CultureInfo.InvariantCulture) }));
+    }
+    string tmp = UsageSeenPath + ".tmp";
+    File.WriteAllLines(tmp, lines.ToArray());
+    if (File.Exists(UsageSeenPath)) File.Replace(tmp, UsageSeenPath, null);
+    else File.Move(tmp, UsageSeenPath);
+  }
+
+  // A window whose reset time has passed is a fresh one: full, next reset not known yet
+  static void ApplyWindow(AgyUsage.Window w, ref double pct, ref DateTime? reset) {
+    if (w == null || double.IsNaN(w.Pct)) return;
+    if (w.ResetUtc.HasValue && w.ResetUtc.Value <= DateTime.UtcNow) {
+      pct = 100.0;
+      reset = null;
+    } else {
+      pct = w.Pct;
+      reset = w.ResetUtc;
+    }
+  }
+
   // agy's /usage panel is the one source that tracks the Gemini group: since
   // 2026-11 the cloud per-model values read 100% for every model while /usage
   // shows the group's real use, and the weekly window only shows there at
@@ -377,6 +442,9 @@ static partial class AgyQuota {
   // while it ran inside the cloud pass a token or network failure there
   // stopped it for a day (2026-11-19), leaving a stale 5-hour row.
   static void PollUsage() {
+    if (!usageSeenLoaded) {
+      try { LoadUsageSeen(); } catch (Exception ex) { Log("agy usage: agy_usage_seen.txt not read: " + ex.GetType().Name); }
+    }
     if (DateTime.UtcNow < nextUsageUtc) return;
     AgyUsage.Window w, f;
     bool read = false;
@@ -386,6 +454,10 @@ static partial class AgyQuota {
         usageWeek = w;
         usageFive = f;
         usageAccount = AgyUsage.LastAccount;
+        if (usageAccount != null) {
+          usageByAccount[usageAccount] = new UsageSeen { Week = w, Five = f, ReadUtc = DateTime.UtcNow };
+          try { SaveUsageSeen(); } catch (Exception ex) { Log("agy usage: agy_usage_seen.txt not written: " + ex.GetType().Name); }
+        }
       } else {
         Log("agy usage: /usage panel not read, retrying in 1 min");
       }
@@ -1207,6 +1279,13 @@ static partial class AgyQuota {
       AccountState a;
       if (accountsData.TryGetValue(configuredEmails[i], out a) && a.Live) active.Add(a.Email ?? configuredEmails[i]);
     }
+    // no client running: the account agy is signed in as (its /usage panel's
+    // "Account:"), so the board's card follows a switch instead of slot 1
+    if (active.Count == 0 && usageAccount != null) {
+      for (int i = 0; i < configuredEmails.Count; i++) {
+        if (string.Equals(configuredEmails[i], usageAccount, StringComparison.OrdinalIgnoreCase)) { active.Add(configuredEmails[i]); break; }
+      }
+    }
     lines.Add("agy.active=" + (active.Count > 0 ? string.Join(",", active.ToArray()) : "none"));
 
     for (int i = 0; i < configuredEmails.Count; i++) {
@@ -1227,25 +1306,32 @@ static partial class AgyQuota {
       CloudQuota cq;
       bool haveCq;
       lock (cloudQuota) haveCq = cloudQuota.TryGetValue(acc.Email ?? email, out cq);
-      // /usage over the cloud values, for the account agy is signed in as
-      // (any account when the panel did not say)
-      AgyUsage.Window uw = usageWeek, uf = usageFive;
-      string ua = usageAccount;
-      if ((uw != null || uf != null) && (ua == null || string.Equals(ua, acc.Email ?? email, StringComparison.OrdinalIgnoreCase))) {
+      // this account's own last /usage panel over the cloud values (a panel
+      // that named no account counts for any account, as before)
+      UsageSeen seen;
+      AgyUsage.Window uw = null, uf = null;
+      if (usageByAccount.TryGetValue(acc.Email ?? email, out seen)) { uw = seen.Week; uf = seen.Five; }
+      else if (usageAccount == null) { uw = usageWeek; uf = usageFive; }
+      if (uw != null || uf != null) {
         CloudQuota m = new CloudQuota();
         if (haveCq) { m.FivePct = cq.FivePct; m.FiveReset = cq.FiveReset; m.WeekPct = cq.WeekPct; m.WeekReset = cq.WeekReset; }
-        if (uw != null && !double.IsNaN(uw.Pct)) { m.WeekPct = uw.Pct; m.WeekReset = uw.ResetUtc; }
-        if (uf != null && !double.IsNaN(uf.Pct)) { m.FivePct = uf.Pct; m.FiveReset = uf.ResetUtc; }
+        ApplyWindow(uw, ref m.WeekPct, ref m.WeekReset);
+        ApplyWindow(uf, ref m.FivePct, ref m.FiveReset);
         cq = m;
         haveCq = true;
       }
+      // every key goes out each time: the board keeps a key it stops getting
       if (haveCq) {
-        if (!double.IsNaN(cq.FivePct)) lines.Add(pfx + "flash_5h_pct=" + cq.FivePct.ToString("0.0", CultureInfo.InvariantCulture));
-        if (cq.FiveReset.HasValue) lines.Add(pfx + "flash_5h_reset_at=" + cq.FiveReset.Value.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture));
-        if (cq.FiveReset.HasValue) lines.Add(pfx + "flash_5h_reset_ts=" + ((long)(cq.FiveReset.Value - UnixEpoch).TotalSeconds).ToString(CultureInfo.InvariantCulture));
-        if (!double.IsNaN(cq.WeekPct)) lines.Add(pfx + "flash_wk_pct=" + cq.WeekPct.ToString("0.0", CultureInfo.InvariantCulture));
-        if (cq.WeekReset.HasValue) lines.Add(pfx + "flash_wk_reset_at=" + cq.WeekReset.Value.ToLocalTime().ToString("ddd HH:mm", CultureInfo.InvariantCulture));
-        if (cq.WeekReset.HasValue) lines.Add(pfx + "flash_wk_reset_ts=" + ((long)(cq.WeekReset.Value - UnixEpoch).TotalSeconds).ToString(CultureInfo.InvariantCulture));
+        if (!double.IsNaN(cq.FivePct)) {
+          lines.Add(pfx + "flash_5h_pct=" + cq.FivePct.ToString("0.0", CultureInfo.InvariantCulture));
+          lines.Add(pfx + "flash_5h_reset_at=" + (cq.FiveReset.HasValue ? cq.FiveReset.Value.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture) : "--"));
+          lines.Add(pfx + "flash_5h_reset_ts=" + (cq.FiveReset.HasValue ? ((long)(cq.FiveReset.Value - UnixEpoch).TotalSeconds).ToString(CultureInfo.InvariantCulture) : "0"));
+        }
+        if (!double.IsNaN(cq.WeekPct)) {
+          lines.Add(pfx + "flash_wk_pct=" + cq.WeekPct.ToString("0.0", CultureInfo.InvariantCulture));
+          lines.Add(pfx + "flash_wk_reset_at=" + (cq.WeekReset.HasValue ? cq.WeekReset.Value.ToLocalTime().ToString("ddd HH:mm", CultureInfo.InvariantCulture) : "--"));
+          lines.Add(pfx + "flash_wk_reset_ts=" + (cq.WeekReset.HasValue ? ((long)(cq.WeekReset.Value - UnixEpoch).TotalSeconds).ToString(CultureInfo.InvariantCulture) : "0"));
+        }
       }
 
       for (int f = 0; f < families.Count; f++) {
