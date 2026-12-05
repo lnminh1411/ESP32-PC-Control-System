@@ -13,13 +13,15 @@
 #include "sys.h"
 #include "usb.h"
 
-struct LineBuf { char buf[400]; uint16_t n; };   // PC stats dictionary lines run long
+// PC stats dictionary lines run long, and `push "<title>" "<content>"` from the
+// helper carries up to 95 + 479 bytes, escaped
+struct LineBuf { char buf[1280]; uint16_t n; };
 
 // Bytes per port per pass: a port that outruns the parser would otherwise
 // hold the main loop here, past the watchdog reset
 #define POLL_MAX 4096
 
-// Line assembly per port: UART, CDC, vendor, HID (1.6 KB, in PSRAM)
+// Line assembly per port: UART, CDC, vendor, HID (5 KB, in PSRAM)
 static LineBuf *lines;
 
 static bool feed(LineBuf &lb, int c) {        // true = a full line is in lb.buf

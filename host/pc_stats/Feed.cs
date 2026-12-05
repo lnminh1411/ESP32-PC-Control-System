@@ -13,12 +13,14 @@
 // (adapter byte counters, as LHM's "Throughput").
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 partial class PcStats {
@@ -87,6 +89,7 @@ partial class PcStats {
           block = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
           continue;
         }
+        if (line.StartsWith("!push ", StringComparison.Ordinal)) { PushEvent(line); continue; }
         int eq = line.IndexOf('=');
         if (eq <= 0) continue;
         string k = line.Substring(0, eq).Trim(), v = line.Substring(eq + 1).Trim();
@@ -94,6 +97,53 @@ partial class PcStats {
         if (k != "seq" && k != "ts" && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) block[k] = d;
       }
     }
+  }
+
+  // `pchwctl push "<title>" "<content>"` arrives between feed blocks as
+  // `!push <base64 title> <base64 content>` (UTF-8). It goes to the board as its
+  // console command `push "<title>" "<content>"` with the next write
+  // (BoardLines), and the board puts it on its Pushover queue.
+  static readonly ConcurrentQueue<string> boardLines = new ConcurrentQueue<string>();
+  const int BoardLinesMax = 20;
+
+  static string PushQuote(string s, int maxBytes) {
+    s = TruncateUtf8(s, maxBytes);
+    var sb = new StringBuilder("\"");
+    foreach (char c in s) {
+      if (c == '\\' || c == '"') sb.Append('\\').Append(c);
+      else if (c == '\n') sb.Append("\\n");
+      else if (c == '\r' || char.IsControl(c)) continue;
+      else sb.Append(c);
+    }
+    return sb.Append('"').ToString();
+  }
+
+  static void PushEvent(string line) {
+    string[] p = line.Split(' ');
+    string title, body;
+    int prio = 0;   // optional 4th field: Pushover priority -2..2 (2 = emergency)
+    try {
+      if (p.Length != 3 && p.Length != 4) throw new FormatException("needs title and content");
+      title = Encoding.UTF8.GetString(Convert.FromBase64String(p[1]));
+      body = Encoding.UTF8.GetString(Convert.FromBase64String(p[2]));
+      if (p.Length == 4 && (!int.TryParse(p[3], System.Globalization.NumberStyles.AllowLeadingSign,
+            System.Globalization.CultureInfo.InvariantCulture, out prio) || prio < -2 || prio > 2))
+        throw new FormatException("priority not -2..2");
+    } catch (FormatException ex) {
+      Log("push: bad line from PcHwCtl (" + ex.Message + ")");
+      return;
+    }
+    if (title.Trim().Length == 0 || body.Trim().Length == 0) { Log("push: empty title or content, dropped"); return; }
+    if (boardLines.Count >= BoardLinesMax) { Log("push: " + BoardLinesMax + " waiting for the board, dropped \"" + TruncateUtf8(LineSafe(title), 60) + "\""); return; }
+    // the board's limits: title 95 bytes, content 479 (pushover.cpp PushMsg)
+    boardLines.Enqueue("push " + PushQuote(title, 95) + " " + PushQuote(body, 479) + (prio != 0 ? " " + prio : ""));
+    Log("push: \"" + TruncateUtf8(LineSafe(title), 60) + "\" for the board" + (prio != 0 ? " (priority " + prio + ")" : ""));
+  }
+
+  // Lines waiting for the board, appended to the next write while the link is trusted
+  static void BoardLines(StringBuilder sb) {
+    string l;
+    while (boardLines.TryDequeue(out l)) sb.Append(l).Append('\n');
   }
 
   // null at end of stream; TimeoutException when nothing came within ms

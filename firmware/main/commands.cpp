@@ -33,6 +33,8 @@
 #include "power.h"
 #include "presence.h"
 #include "aictl.h"
+#include "pushover.h"
+#include "settings_or_example.h"
 #include "monctl.h"
 #include "hwctl.h"
 #include "usb.h"
@@ -50,6 +52,56 @@ struct Command {
 };
 
 static void cmdHelp(const char *, const char *);
+
+// One "quoted" argument with \" \\ \n escapes, into out (cut at size - 1).
+// Returns the text after the closing quote, or null when there is none.
+static const char *quotedArg(const char *p, char *out, size_t size) {
+  while (*p == ' ' || *p == '\t') p++;
+  if (*p != '"') return nullptr;
+  p++;
+  size_t n = 0;
+  for (; *p && *p != '"'; p++) {
+    char c = *p;
+    if (c == '\\' && p[1]) {
+      p++;
+      c = *p == 'n' ? '\n' : *p;
+    }
+    if (n + 1 < size) out[n++] = c;
+  }
+  out[n] = 0;
+  return *p == '"' ? p + 1 : nullptr;
+}
+
+// push "<title>" "<content>" [-2..2]: a Pushover notification (default priority
+// 0; 2 = emergency, repeats until acknowledged), on the board's queue
+// (PcHwCtl's `pchwctl push` reaches it through the helper)
+static void pushConsole(const char *args) {
+  char title[96], body[480];
+  const char *p = quotedArg(args, title, sizeof title);
+  if (p) p = quotedArg(p, body, sizeof body);
+  int prio = 0;
+  if (p) {
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p) {
+      char *end;
+      long v = strtol(p, &end, 10);
+      while (*end == ' ' || *end == '\t' || *end == '\r') end++;
+      if (end == p || *end || v < -2 || v > 2) p = nullptr;
+      else prio = (int)v;
+    }
+  }
+  if (!p || !title[0] || !body[0]) {
+    logMsg("push: usage push \"<title>\" \"<content>\" [-2..2]");
+    return;
+  }
+  if (!PUSHOVER_TOKEN[0] || !PUSHOVER_USER[0]) {
+    logMsg("push: Pushover not set (PUSHOVER_TOKEN, PUSHOVER_USER)");
+    return;
+  }
+  pushoverQueue(title, body, prio);
+  logMsg("push: queued \"%s\" (priority %d)", title, prio);
+}
+static void cmdPush(const char *, const char *) { pushConsole(""); }
 
 // socks: every open lwIP socket with its local and remote address
 static void cmdWifi(const char *a1, const char *) {
@@ -489,6 +541,7 @@ static const Command COMMANDS[] = {
   {"night",   "[on|off|start|end|low on|low off|status]  (night mode: on/off = the automatic one; start/end = now; low = low power mode)", cmdNight},
   {"presence", "[on | off | away on|off|auto | seen yes|no|unknown | dry on|off]  (desk presence on/off, saved; the rest are tests, dry logs instead of acting)", cmdPresence},
   {"screenshot", "  (secret PC screenshot to #logging, 5 min)", cmdScreenshot},
+  {"push",    "\"<title>\" \"<content>\"  [-2..2]  (Pushover; 2 = emergency)", cmdPush},
   {"led",     "<auto|on|off|sweep|0-100>",           cmdLed},
   {"pcsim",   "<on|off|auto>  (test: pretend the PC is on/off)", cmdPcSim},
   {"perf",    "",                                             cmdPerf},
@@ -524,6 +577,7 @@ void commandRun(char *line) {
   if (!strncmp(line, "ai", 2) && (!line[2] || line[2] == ' ' || line[2] == '\t')) { aiConsole(line + 2); return; }
   if (!strncmp(line, "mon", 3) && (!line[3] || line[3] == ' ' || line[3] == '\t')) { monConsole(line + 3); return; }
   if (!strncmp(line, "pcwarn", 6) && (!line[6] || line[6] == ' ' || line[6] == '\t')) { pcWarnCommand(line + 6); return; }
+  if (!strncmp(line, "push", 4) && (!line[4] || line[4] == ' ' || line[4] == '\t')) { pushConsole(line + 4); return; }
   char *cmd = strtok(line, " \t");
   if (!cmd) return;
   char *a1 = strtok(nullptr, " \t"), *a2 = strtok(nullptr, " \t");

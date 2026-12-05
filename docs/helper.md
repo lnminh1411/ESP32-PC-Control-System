@@ -51,6 +51,11 @@ processes:
   account, so each account keeps its own last reading (saved across
   restarts), and the board's card follows the signed-in account
   (`agy.active`) even when no agy client is running.
+- **Pushover from the PC:** `pchwctl push "<title>" "<content>"` comes in on
+  PcHwCtl's sensor feed as `!push <base64 title> <base64 content>`; the
+  helper sends it to the board as its console command `push "..." "..."`
+  with the next write (at most 20 waiting while the link is down), and the
+  board queues it to Pushover. Nothing confirms delivery back to PcHwCtl.
 - **Restarts, shutdowns and Windows updates** are detected by PcHwCtl (the
   System event log and the update registry keys); the service passes its
   state on as `pc.going*`, `pc.last_down*`, `pc.update_pending` and

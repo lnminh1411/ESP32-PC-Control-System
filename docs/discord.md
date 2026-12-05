@@ -31,7 +31,10 @@ through quiet hours), "cleared" posts and PC posts at normal, the 2-hourly
 update and home's warnings while you are away at quiet (-1). Someone at the
 desk while you are away goes out as an emergency (2), which repeats every 60 s
 for an hour or until acknowledged (`PUSHOVER_EMERGENCY_RETRY_S`, `_EXPIRE_S`),
-and leaves the board without waiting for the Discord gateway. See
+and leaves the board without waiting for the Discord gateway. The console's
+`push "<title>" "<content>"` sends one by hand at normal priority; on the PC,
+`pchwctl push "<title>" "<content>"` reaches it through PcHwCtl's sensor feed
+and the helper ([helper.md](helper.md)). See
 [docs/weather.md](weather.md) for the sources, call budgets and
 thresholds.
 

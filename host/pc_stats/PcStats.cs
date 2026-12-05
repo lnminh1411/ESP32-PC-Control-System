@@ -3991,6 +3991,7 @@ partial class PcStats : ServiceBase {
               sb.Append("@t ").Append(texts[i].Key).Append(' ').Append(val).Append('\n');
             }
             sb.Append("@e ").Append(seq++).Append('\n');
+            BoardLines(sb);   // pchwctl push (Feed.cs)
             // a 144x144 cover (41 KB of base64) fits one tick (~0.7 s on the HID link); the widest, 224x144 (63 KB), takes two
             int textChars = AppendTextChunk(sb, 12000);
             AppendArtChunk(sb, 48000 - textChars);
