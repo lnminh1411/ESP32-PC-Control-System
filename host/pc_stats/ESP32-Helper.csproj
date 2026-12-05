@@ -16,16 +16,24 @@
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <DebugType>embedded</DebugType>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- A background service: small heap over throughput. ConserveMemory
+         compacts the large-object heap instead of growing it. -->
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="PcStats.cs;Feed.cs;AgyQuota.cs;AgyUsage.cs;Idle.cs;Net.cs;Night.cs;Presence.cs;Audio.cs;CpuSets.cs;HostSettings.cs;Settings.g.cs;VisLink.cs" />
   </ItemGroup>
 
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+    <RuntimeHostConfigurationOption Include="GCgen0size" Value="0x400000" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="System.IO.Ports" Version="10.0.14" />
     <PackageReference Include="System.Management" Version="10.0.14" />

@@ -1851,8 +1851,6 @@ partial class PcStats : ServiceBase {
     public string Path;
     public long BytesParsed;
     public DateTime LastModifiedUtc;
-    public Dictionary<string, ClaudeLogEntry> EntriesById = new Dictionary<string, ClaudeLogEntry>();
-    public List<ClaudeLogEntry> NonIdEntries = new List<ClaudeLogEntry>();
   }
 
   class ClaudeSource {
@@ -1873,6 +1871,11 @@ partial class PcStats : ServiceBase {
 
     bool firstScanFinished;
     Dictionary<string, ClaudeFileCache> fileCache = new Dictionary<string, ClaudeFileCache>(StringComparer.OrdinalIgnoreCase);
+    // One entry per message across all transcripts (keyed by an id hash): a
+    // resumed or forked session copies its history into a new file, so per
+    // file there were 340k entries for 65k messages (2026-12-05).
+    readonly Dictionary<long, ClaudeLogEntry> entriesById = new Dictionary<long, ClaudeLogEntry>();
+    readonly List<ClaudeLogEntry> nonIdEntries = new List<ClaudeLogEntry>();
     List<ClaudeLogEntry> flatEntries = new List<ClaudeLogEntry>();
 
     const double SessionWindowMs = 5.0 * 3600.0 * 1000.0;
@@ -2207,50 +2210,15 @@ partial class PcStats : ServiceBase {
           fileCache[path] = cache;
         }
 
-        if (fi.Length < cache.BytesParsed) {
-          cache.BytesParsed = 0;
-          cache.EntriesById.Clear();
-          cache.NonIdEntries.Clear();
-        }
+        if (fi.Length < cache.BytesParsed) cache.BytesParsed = 0;   // rewritten: its messages overwrite by id
 
         if (fi.Length == cache.BytesParsed && fi.LastWriteTimeUtc == cache.LastModifiedUtc) {
           continue;
         }
 
-        long bytesToRead = fi.Length - cache.BytesParsed;
-        if (bytesToRead <= 0) continue;
-
+        if (fi.Length - cache.BytesParsed <= 0) continue;
         try {
-          using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
-            if (cache.BytesParsed > 0) {
-              fs.Seek(cache.BytesParsed, SeekOrigin.Begin);
-            }
-            byte[] buffer = new byte[bytesToRead];
-            int bytesRead = 0;
-            while (bytesRead < buffer.Length) {
-              int r = fs.Read(buffer, bytesRead, buffer.Length - bytesRead);
-              if (r <= 0) break;
-              bytesRead += r;
-            }
-
-            int lastNl = -1;
-            for (int b = bytesRead - 1; b >= 0; b--) {
-              if (buffer[b] == 10) {
-                lastNl = b;
-                break;
-              }
-            }
-
-            if (lastNl < 0) {
-              continue;
-            }
-
-            string chunk = Encoding.UTF8.GetString(buffer, 0, lastNl + 1);
-            cache.BytesParsed += (lastNl + 1);
-            cache.LastModifiedUtc = fi.LastWriteTimeUtc;
-
-            ParseLinesIntoCache(chunk, cache, cutoff31d);
-          }
+          ScanFile(path, fi, cache, cutoff31d);
         } catch (Exception) { }
       }
 
@@ -2264,36 +2232,15 @@ partial class PcStats : ServiceBase {
         fileCache.Remove(removePaths[i]);
       }
 
-      var newFlat = new List<ClaudeLogEntry>();
-      var dedupById = new Dictionary<string, ClaudeLogEntry>();
-      var nonIdList = new List<ClaudeLogEntry>();
+      var removeIds = new List<long>();
+      foreach (var kv in entriesById) if (kv.Value.UtcTime < cutoff31d) removeIds.Add(kv.Key);
+      for (int r = 0; r < removeIds.Count; r++) entriesById.Remove(removeIds[r]);
+      nonIdEntries.RemoveAll(e => e.UtcTime < cutoff31d);
+      if (removeIds.Count > 0) entriesById.TrimExcess();
 
-      foreach (var kv in fileCache) {
-        ClaudeFileCache fc = kv.Value;
-
-        var removeIds = new List<string>();
-        foreach (var idKv in fc.EntriesById) {
-          if (idKv.Value.UtcTime < cutoff31d) removeIds.Add(idKv.Key);
-          else {
-            ClaudeLogEntry existing;
-            if (!dedupById.TryGetValue(idKv.Key, out existing) || idKv.Value.UtcTime >= existing.UtcTime) {
-              dedupById[idKv.Key] = idKv.Value;
-            }
-          }
-        }
-        for (int r = 0; r < removeIds.Count; r++) fc.EntriesById.Remove(removeIds[r]);
-
-        for (int n = fc.NonIdEntries.Count - 1; n >= 0; n--) {
-          if (fc.NonIdEntries[n].UtcTime < cutoff31d) {
-            fc.NonIdEntries.RemoveAt(n);
-          } else {
-            nonIdList.Add(fc.NonIdEntries[n]);
-          }
-        }
-      }
-
-      foreach (var e in dedupById.Values) newFlat.Add(e);
-      newFlat.AddRange(nonIdList);
+      var newFlat = new List<ClaudeLogEntry>(entriesById.Count + nonIdEntries.Count);
+      newFlat.AddRange(entriesById.Values);
+      newFlat.AddRange(nonIdEntries);
 
       lock (syncLock) {
         flatEntries = newFlat;
@@ -2301,57 +2248,132 @@ partial class PcStats : ServiceBase {
       }
     }
 
-    static void ParseLinesIntoCache(string text, ClaudeFileCache cache, DateTime cutoff) {
-      int start = 0;
-      while (start < text.Length) {
-        int nl = text.IndexOf('\n', start);
-        int len = (nl >= 0 ? nl : text.Length) - start;
-        if (len > 0) {
-          string line = text.Substring(start, len).Trim();
-          if (line.Length > 0 &&
-              line.IndexOf("\"assistant\"", StringComparison.Ordinal) >= 0 &&
-              line.IndexOf("\"usage\"", StringComparison.Ordinal) >= 0) {
-            try {
-              var root = Json.ParseObject(line);
-              if (root != null &&
-                  root.ContainsKey("type") && "assistant".Equals(root["type"]) &&
-                  root.ContainsKey("timestamp") && root["timestamp"] != null &&
-                  root.ContainsKey("message") && root["message"] is Dictionary<string, object>) {
+    // Transcripts run to 12 GB a month here, single files past 500 MB. Each
+    // file's new part is read in 64 KB pieces and split into lines in place;
+    // only assistant lines with usage are parsed, by Utf8JsonReader (no tree,
+    // no UTF-16 copy). Reading whole files took the service to 6.5 GB at start
+    // and left ~1 GB behind (2026-12-05).
+    const int MaxLineBytes = 32 << 20;   // a longer line is skipped (none seen holds usage)
+    static byte[] lineBuf = new byte[1 << 16];
+    static readonly byte[] AssistantTag = Encoding.ASCII.GetBytes("\"assistant\"");
+    static readonly byte[] UsageTag = Encoding.ASCII.GetBytes("\"usage\"");
 
-                DateTime ts;
-                if (DateTime.TryParse(root["timestamp"].ToString(), CultureInfo.InvariantCulture,
-                                      DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out ts)) {
-                  if (ts >= cutoff) {
-                    var msg = (Dictionary<string, object>)root["message"];
-                    if (msg.ContainsKey("usage") && msg["usage"] is Dictionary<string, object>) {
-                      var usage = (Dictionary<string, object>)msg["usage"];
-                      string model = msg.ContainsKey("model") && msg["model"] != null ? msg["model"].ToString() : "";
-                      string msgId = msg.ContainsKey("id") && msg["id"] != null ? msg["id"].ToString() : "";
+    void ScanFile(string path, FileInfo fi, ClaudeFileCache cache, DateTime cutoff) {
+      byte[] buf = System.Buffers.ArrayPool<byte>.Shared.Rent(1 << 16);
+      try {
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan)) {
+          if (cache.BytesParsed > 0) fs.Seek(cache.BytesParsed, SeekOrigin.Begin);
+          long pos = cache.BytesParsed;    // file offset of buf[0]
+          long done = cache.BytesParsed;   // end of the last whole line: a partial last line waits for the next scan
+          int lineLen = 0;
+          bool skipping = false;           // inside a line longer than MaxLineBytes
+          int r;
+          while ((r = fs.Read(buf, 0, buf.Length)) > 0) {
+            int from = 0;
+            for (int i = 0; i < r; i++) {
+              if (buf[i] != (byte)'\n') continue;
+              if (!skipping && AppendLine(buf, from, i - from, ref lineLen, ref skipping))
+                ParseLine(new ReadOnlySpan<byte>(lineBuf, 0, lineLen), cutoff);
+              done = pos + i + 1;
+              lineLen = 0;
+              skipping = false;
+              from = i + 1;
+            }
+            if (from < r && !skipping) AppendLine(buf, from, r - from, ref lineLen, ref skipping);
+            pos += r;
+          }
+          cache.BytesParsed = done;
+        }
+      } finally {
+        System.Buffers.ArrayPool<byte>.Shared.Return(buf);
+        if (lineBuf.Length > (1 << 16)) lineBuf = new byte[1 << 16];   // a huge line's buffer isn't kept
+      }
+      cache.LastModifiedUtc = fi.LastWriteTimeUtc;
+    }
 
-                      long inputTokens = ConvertToLong(usage.ContainsKey("input_tokens") ? usage["input_tokens"] : null);
-                      long outputTokens = ConvertToLong(usage.ContainsKey("output_tokens") ? usage["output_tokens"] : null);
-                      long cacheWrite = ConvertToLong(usage.ContainsKey("cache_creation_input_tokens") ? usage["cache_creation_input_tokens"] : null);
-                      long cacheRead = ConvertToLong(usage.ContainsKey("cache_read_input_tokens") ? usage["cache_read_input_tokens"] : null);
+    // Adds a piece to the current line; false (and skipping) once it is too long.
+    static bool AppendLine(byte[] src, int off, int len, ref int lineLen, ref bool skipping) {
+      if (lineLen + len > MaxLineBytes) { skipping = true; lineLen = 0; return false; }
+      if (lineLen + len > lineBuf.Length) {
+        int n = lineBuf.Length;
+        while (n < lineLen + len) n *= 2;
+        Array.Resize(ref lineBuf, Math.Min(n, MaxLineBytes));
+      }
+      Buffer.BlockCopy(src, off, lineBuf, lineLen, len);
+      lineLen += len;
+      return true;
+    }
 
-                      long tokens = inputTokens + outputTokens + cacheWrite + cacheRead;
-                      double cost = EstimateCostUsd(model, inputTokens, outputTokens, cacheWrite, cacheRead);
+    static long IdHash(ReadOnlySpan<byte> b) {   // FNV-1a 64
+      ulong h = 14695981039346656037UL;
+      for (int i = 0; i < b.Length; i++) { h ^= b[i]; h *= 1099511628211UL; }
+      return (long)h;
+    }
 
-                      var entry = new ClaudeLogEntry { UtcTime = ts, Tokens = tokens, Cost = cost };
-                      if (!string.IsNullOrEmpty(msgId)) {
-                        cache.EntriesById[msgId] = entry;
-                      } else {
-                        cache.NonIdEntries.Add(entry);
-                      }
-                    }
+    void ParseLine(ReadOnlySpan<byte> line, DateTime cutoff) {
+      if (line.IndexOf(AssistantTag) < 0 || line.IndexOf(UsageTag) < 0) return;
+      try {
+        var rd = new System.Text.Json.Utf8JsonReader(line, new System.Text.Json.JsonReaderOptions { MaxDepth = 512 });
+        if (!rd.Read() || rd.TokenType != System.Text.Json.JsonTokenType.StartObject) return;
+        bool isAssistant = false, haveTs = false, haveUsage = false;
+        DateTime ts = DateTime.MinValue;
+        string model = "";
+        long id = 0;
+        bool haveId = false;
+        long inT = 0, outT = 0, cw = 0, cr = 0;
+        while (rd.Read() && rd.TokenType == System.Text.Json.JsonTokenType.PropertyName) {
+          if (rd.ValueTextEquals("type")) {
+            rd.Read();
+            isAssistant = rd.TokenType == System.Text.Json.JsonTokenType.String && rd.ValueTextEquals("assistant");
+          } else if (rd.ValueTextEquals("timestamp")) {
+            rd.Read();
+            if (rd.TokenType == System.Text.Json.JsonTokenType.String)
+              haveTs = DateTime.TryParse(rd.GetString(), CultureInfo.InvariantCulture,
+                                         DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out ts);
+          } else if (rd.ValueTextEquals("message")) {
+            rd.Read();
+            if (rd.TokenType != System.Text.Json.JsonTokenType.StartObject) { rd.Skip(); continue; }
+            while (rd.Read() && rd.TokenType == System.Text.Json.JsonTokenType.PropertyName) {
+              if (rd.ValueTextEquals("id")) {
+                rd.Read();
+                if (rd.TokenType == System.Text.Json.JsonTokenType.String && (rd.ValueIsEscaped || rd.ValueSpan.Length > 0)) {
+                  id = rd.ValueIsEscaped ? IdHash(Encoding.UTF8.GetBytes(rd.GetString())) : IdHash(rd.ValueSpan);
+                  haveId = true;
+                }
+              } else if (rd.ValueTextEquals("model")) {
+                rd.Read();
+                if (rd.TokenType == System.Text.Json.JsonTokenType.String) model = rd.GetString() ?? "";
+              } else if (rd.ValueTextEquals("usage")) {
+                rd.Read();
+                if (rd.TokenType != System.Text.Json.JsonTokenType.StartObject) { rd.Skip(); continue; }
+                haveUsage = true;
+                while (rd.Read() && rd.TokenType == System.Text.Json.JsonTokenType.PropertyName) {
+                  int which = rd.ValueTextEquals("input_tokens") ? 1 : rd.ValueTextEquals("output_tokens") ? 2
+                            : rd.ValueTextEquals("cache_creation_input_tokens") ? 3 : rd.ValueTextEquals("cache_read_input_tokens") ? 4 : 0;
+                  rd.Read();
+                  long v;
+                  if (which != 0 && rd.TokenType == System.Text.Json.JsonTokenType.Number && rd.TryGetInt64(out v)) {
+                    if (which == 1) inT = v; else if (which == 2) outT = v; else if (which == 3) cw = v; else cr = v;
+                  } else {
+                    rd.Skip();
                   }
                 }
+              } else {
+                rd.Read();
+                rd.Skip();
               }
-            } catch (Exception) { }
+            }
+          } else {
+            rd.Read();
+            rd.Skip();
           }
         }
-        if (nl < 0) break;
-        start = nl + 1;
-      }
+        if (!isAssistant || !haveTs || !haveUsage || ts < cutoff) return;
+        var entry = new ClaudeLogEntry { UtcTime = ts, Tokens = inT + outT + cw + cr, Cost = EstimateCostUsd(model, inT, outT, cw, cr) };
+        if (!haveId) { nonIdEntries.Add(entry); return; }
+        ClaudeLogEntry existing;
+        if (!entriesById.TryGetValue(id, out existing) || ts >= existing.UtcTime) entriesById[id] = entry;
+      } catch (Exception) { }
     }
 
     public void GetSnapshot(List<string> tokens, List<KeyValuePair<string, string>> texts) {
