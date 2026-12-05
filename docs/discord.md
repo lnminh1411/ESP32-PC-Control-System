@@ -38,6 +38,8 @@ and the helper ([helper.md](helper.md)). See
 [docs/weather.md](weather.md) for the sources, call budgets and
 thresholds.
 
+Sign-in reminders: while the helper reports the Claude CLI signed out (`claude.err`) or agy signed out (`agy.err`) for a minute, the board posts "Claude not logged in" / "Antigravity not logged in" to #pc-announcement, then again every hour until it clears. Their Pushover copy goes at priority -1 (no sound).
+
 ## Control panel
 
 The panel (#control, or `/actions` for one that only you see) opens with a

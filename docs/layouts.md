@@ -195,6 +195,7 @@ Streamed by the PC helper (`ESP32-Helper.exe`) over USB (WinUSB bulk, with vendo
 | `claude.w_reset_at` | text | Claude weekly reset time | string |
 | `claude.plan` | text | Claude subscription plan (`Claude Pro`, `Claude Max`, `Claude Ultra`) | string |
 | `agy.active` | text | Antigravity account(s) signed in on a running client, else the account agy is signed in as, or `none` | string |
+| `agy.err` | text | `signed_out` while agy has no sign-in (the `/usage` read is paused), else `ok` | string |
 | `agy2.flash_pct` | number | Antigravity Flash quota remaining | % |
 | `agy2.flash_reset_at` | text | Antigravity flash quota reset time | string |
 | `ai.phase_name`, `ai.guard_name` | text | Local agent phase and guard state | string |

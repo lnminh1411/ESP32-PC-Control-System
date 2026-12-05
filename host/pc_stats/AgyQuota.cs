@@ -446,6 +446,17 @@ static partial class AgyQuota {
       try { LoadUsageSeen(); } catch (Exception ex) { Log("agy usage: agy_usage_seen.txt not read: " + ex.GetType().Name); }
     }
     if (DateTime.UtcNow < nextUsageUtc) return;
+    // Signed out, agy.exe opens a Google sign-in page in the browser each time
+    // it starts (one every ~2 min on 2026-12-05). Don't start it: check the
+    // login each minute, and agy.err=signed_out has the board post a reminder.
+    if (!AgyLoggedIn()) {
+      if (!agySignedOut) Log("agy usage: agy not signed in, /usage read paused until it is");
+      agySignedOut = true;
+      nextUsageUtc = DateTime.UtcNow + TimeSpan.FromMinutes(1);
+      return;
+    }
+    if (agySignedOut) Log("agy usage: agy signed in again, /usage read resumed");
+    agySignedOut = false;
     AgyUsage.Window w, f;
     bool read = false;
     try {
@@ -468,6 +479,18 @@ static partial class AgyQuota {
   }
 
   // agy's login blob: {"token":{access_token, refresh_token, expiry, ...}, "id_token" or "id_token_email"}
+  static bool agySignedOut;   // no agy login in Credential Manager (PollUsage)
+
+  // A read error counts as signed in: only a missing login pauses /usage.
+  static bool AgyLoggedIn() {
+    try {
+      Dictionary<string, object> l = ReadAgyLogin();
+      return l != null && l.ContainsKey("token");
+    } catch (Exception) {
+      return true;
+    }
+  }
+
   static Dictionary<string, object> ReadAgyLogin() {
     IntPtr p;
     if (!CredReadW("gemini:antigravity", 1, 0, out p)) return null;
@@ -1287,6 +1310,7 @@ static partial class AgyQuota {
       }
     }
     lines.Add("agy.active=" + (active.Count > 0 ? string.Join(",", active.ToArray()) : "none"));
+    lines.Add("agy.err=" + (agySignedOut ? "signed_out" : "ok"));
 
     for (int i = 0; i < configuredEmails.Count; i++) {
       string email = configuredEmails[i];

@@ -122,8 +122,45 @@ static void tuneWatch() {
   }
 }
 
+// A signed-out Claude CLI or Antigravity (agy) stops its card and breaks
+// unattended agent runs: say so in #pc-announcement once it has held for a
+// minute, then every hour until the helper reports a sign-in again. The
+// Pushover copy goes at -1 (quiet) so the hourly repeat never rings.
+static void signinWatch() {
+  static const uint32_t HOLD_MS = 60000, REPEAT_MS = 3600000;
+  struct Item { const char *title, *desc; uint32_t sinceMs, postedMs; bool out; };
+  static Item items[2] = {
+      {"Claude not logged in", "The Claude card and agent runs need it. Run: claude auth login", 0, 0, false},
+      {"Antigravity not logged in", "agy has no sign-in, so its /usage read is paused. Sign in to agy (Google) on the PC.", 0, 0, false},
+  };
+  if (!pcStatsFresh()) return;
+  const char *cErr = pcText("claude.err");
+  bool out[2] = {!strcmp(cErr, "signed_out") || !strcmp(cErr, "not_logged_in") || !strcmp(cErr, "no_credentials"),
+                 !strcmp(pcText("agy.err"), "signed_out")};
+  uint32_t now = nowMs();
+  for (int i = 0; i < 2; i++) {
+    Item &it = items[i];
+    if (!out[i]) {
+      if (it.out && it.postedMs) logMsg("signin: %s cleared", it.title);
+      it.out = false;
+      it.postedMs = 0;
+      continue;
+    }
+    if (!it.out) {
+      it.out = true;
+      it.sinceMs = now;
+    }
+    if (now - it.sinceMs < HOLD_MS) continue;
+    if (it.postedMs && now - it.postedMs < REPEAT_MS) continue;
+    it.postedMs = now ? now : 1;
+    discordPost(DC_PC, it.title, it.desc, 0xFEE75C, -1);
+    logMsg("signin: posted \"%s\"", it.title);
+  }
+}
+
 void discordPoll() {
   tuneWatch();
+  signinWatch();
   uint32_t seq = reqSeq;
   if (seq == doneSeq) return;
   logCapture(reqReply, REQ_REPLY_MAX);

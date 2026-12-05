@@ -50,7 +50,10 @@ processes:
   this adds to agy's prompt history. The panel shows only the signed-in
   account, so each account keeps its own last reading (saved across
   restarts), and the board's card follows the signed-in account
-  (`agy.active`) even when no agy client is running.
+  (`agy.active`) even when no agy client is running. While agy has no
+  sign-in in Credential Manager the read is paused (starting agy then opens
+  a Google sign-in page each time) and `agy.err=signed_out` goes to the
+  board; it resumes within a minute of signing in.
 - **Pushover from the PC:** `pchwctl push "<title>" "<content>"` comes in on
   PcHwCtl's sensor feed as `!push <base64 title> <base64 content>`; the
   helper sends it to the board as its console command `push "..." "..."`
