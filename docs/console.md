@@ -5,7 +5,7 @@ One per line on the USB CDC console or the CH343 UART (`help` lists them):
 | Command | Does |
 |---|---|
 | `status`, `perf`, `pcstats [text]` | Board state; per-core CPU and bus load (run twice); stats received from the PC |
-| `wifi scan` | The networks the board hears (channel, signal, security) and its allowed channels, then rejoins. A failed join logs its reason |
+| `wifi [scan \| tx <2-20>]` | No argument: the link (AP channel, signal, PHY, TX power cap, IP). `scan`: the networks the board hears (channel, signal, security) and its allowed channels, then rejoins; a failed join logs its reason. `tx`: TX power cap in dBm until restart (boot value `NET_WIFI_TX_DBM`). The board scans every channel and joins the strongest AP of the SSID |
 | `view <1\|2\|3> <pc\|media\|ai\|gif\|dash\|status\|stats\|metrics>` | What a panel shows (saved) |
 | `face <1\|2\|3> <auto\|pc\|gif\|restart\|update\|media\|weather\|ai\|localai\|clock>` | Pin one face on a panel (saved: it stays across restarts until `auto`) |
 | `shot <1\|2\|3>` | Screenshot of a panel, streamed as base64 on the CDC port |

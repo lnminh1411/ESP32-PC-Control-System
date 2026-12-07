@@ -196,6 +196,12 @@ void netInit() {
   wifi_config_t wifi_cfg = {};
   strncpy((char *)wifi_cfg.sta.ssid, WIFI_SSID, sizeof(wifi_cfg.sta.ssid));
   strncpy((char *)wifi_cfg.sta.password, WIFI_PASS, sizeof(wifi_cfg.sta.password));
+  // Two APs share the SSID (ch 9 next to the board, ch 4 farther off). The
+  // default fast scan joins the first match, lowest channel first: the far
+  // one, with 300-600 ms ping spikes and gateway stalls (2026-12-07). Scan
+  // every channel and take the strongest.
+  wifi_cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+  wifi_cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
   esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg);
 
   e = esp_wifi_start();
@@ -246,6 +252,30 @@ static void netWatchdog() {
 
 // `wifi scan`: drops the connection attempt, lists every network the board
 // hears (hidden ones too), then joins again. Blocks the caller ~3 s.
+void netInfo() {
+  wifi_ap_record_t ap = {};
+  int8_t tx = 0;
+  esp_wifi_get_max_tx_power(&tx);
+  if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) {
+    logMsg("wifi: not associated | tx cap %.1f dBm", tx / 4.0);
+    return;
+  }
+  const char *phy = ap.phy_11ax ? "11ax" : ap.phy_11n ? "11n" : ap.phy_11g ? "11g" : "11b";
+  logMsg("wifi: %s ch %u rssi %d dBm %s | tx cap %.1f dBm | %s", (const char *)ap.ssid, ap.primary, ap.rssi, phy,
+         tx / 4.0, netUp() ? netIp() : "no IP");
+}
+
+void netSetTx(int dbm) {
+  if (dbm < 2 || dbm > 20) {
+    logMsg("wifi: tx usage wifi tx <2-20>");
+    return;
+  }
+  esp_err_t e = esp_wifi_set_max_tx_power((int8_t)(dbm * 4));
+  int8_t tx = 0;
+  esp_wifi_get_max_tx_power(&tx);
+  logMsg("wifi: tx cap %s, now %.1f dBm (until restart)", e == ESP_OK ? "set" : esp_err_to_name(e), tx / 4.0);
+}
+
 void netScan() {
   scanning = true;
   esp_wifi_disconnect();

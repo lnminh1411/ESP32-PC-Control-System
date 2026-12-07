@@ -104,9 +104,11 @@ static void pushConsole(const char *args) {
 static void cmdPush(const char *, const char *) { pushConsole(""); }
 
 // socks: every open lwIP socket with its local and remote address
-static void cmdWifi(const char *a1, const char *) {
+static void cmdWifi(const char *a1, const char *a2) {
   if (a1 && !strcmp(a1, "scan")) netScan();
-  else logMsg("wifi: usage wifi scan");
+  else if (a1 && !strcmp(a1, "tx") && a2) netSetTx(atoi(a2));
+  else if (!a1) netInfo();
+  else logMsg("wifi: usage wifi [scan | tx <2-20 dBm>]");
 }
 
 static void cmdSocks(const char *, const char *) {
@@ -546,7 +548,7 @@ static const Command COMMANDS[] = {
   {"pcsim",   "<on|off|auto>  (test: pretend the PC is on/off)", cmdPcSim},
   {"perf",    "",                                             cmdPerf},
   {"socks",   "",                                             cmdSocks},
-  {"wifi",    "scan  (the networks the board hears)",         cmdWifi},
+  {"wifi",    "[scan | tx <2-20>]  (link; networks heard; TX power cap until restart)", cmdWifi},
   {"bench",   "[all|usage|cpu|mem|flash|spi|usb <KB>]",             benchCommand},
   {"pcstats", "[text]",                                       cmdPcStats},
   {"pcwarn",  "[set <metric> <high|crit> <v|off|default> | avg <ms> | reset | demo [one] | off]", cmdPcWarn},

@@ -11,6 +11,8 @@
 void netInit();
 void netPoll();
 void netScan();                 // console `wifi scan`: log the networks the board hears
+void netInfo();                 // console `wifi`: link state (AP channel, RSSI, PHY, TX power cap)
+void netSetTx(int dbm);         // console `wifi tx <2-20>`: TX power cap until restart (NET_WIFI_TX_DBM is the boot value)
 bool netUp();
 const char *netIp();            // "" while down
 int netRssi();                  // dBm, 0 while down
