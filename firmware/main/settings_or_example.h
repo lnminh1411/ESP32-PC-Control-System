@@ -270,11 +270,13 @@
 #ifndef PC_DRIVE_BAD_PCT
 #define PC_DRIVE_BAD_PCT 95.0                     // drive used %, red
 #endif
-#ifndef LOCAL_AI_MODEL_NAME
-#define LOCAL_AI_MODEL_NAME "Occamy-1.0"          // local model name on the Local AI face
+// The served alias stays occamy-1.0-fit-quality; these are display names only.
+// (LOCAL_AI_MODEL_NAME / _FULL, the Occamy names, are retired: 2026-12-10.)
+#ifndef LOCAL_AI_LABEL
+#define LOCAL_AI_LABEL "Qwen4 35B"                // local model name on the Local AI face
 #endif
-#ifndef LOCAL_AI_MODEL_FULL
-#define LOCAL_AI_MODEL_FULL "Occamy-1.0 35B-A3B"  // the same, full, on the working face
+#ifndef LOCAL_AI_LABEL_FULL
+#define LOCAL_AI_LABEL_FULL "Qwen4 35B-A3B"       // the same, full, on the working face
 #endif
 
 // ---- PC case RGB and fans (PcHwCtl names, Discord RGB / Fan tabs) ----

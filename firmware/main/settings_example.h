@@ -153,8 +153,8 @@
 #define PC_DRIVE_LABEL "C:"                       // drive card (c_used / c_total)
 #define PC_DRIVE_WARN_PCT 85.0                    // drive used %, yellow
 #define PC_DRIVE_BAD_PCT 95.0                     // drive used %, red
-#define LOCAL_AI_MODEL_NAME "Occamy-1.0"          // local model name on the Local AI face
-#define LOCAL_AI_MODEL_FULL "Occamy-1.0 35B-A3B"  // the same, full, on the working face
+#define LOCAL_AI_LABEL "Qwen4 35B"                // local model name on the Local AI face
+#define LOCAL_AI_LABEL_FULL "Qwen4 35B-A3B"       // the same, full, on the working face
 
 // ---- PC case RGB and fans (PcHwCtl names, Discord RGB / Fan tabs) ----
 #define HW_RGB_GROUPS {"all", "All"}, {"main", "Motherboard"}, {"ram", "RAM"}  // PcHwCtl RGB groups: {name, label}, ...

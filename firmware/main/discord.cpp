@@ -824,7 +824,12 @@ static void addAiButtons(BtnList &l) {
   bool awake = !strcmp(keep, "on");
   l.add(awake ? "\xE2\x9C\x93 Keep awake" : keep[0] && strcmp(keep, "-") ? "Keep awake" : "Keep awake ?", "ai_keep", awake ? 1 : 2);
 
-  l.add("Gateway \xE2\x86\xBB", "ai_gw", 4);     // U+21BB: restart
+  // The OpenClaw gateway runs on demand (LocalAIHost GATEWAY_ON_DEMAND): asleep
+  // is its normal idle state, a bot message or Wake starts it (~2 min).
+  char gw[12];
+  aiField("gw", gw, sizeof gw);
+  if (!strcmp(gw, "awake")) l.add("Sleep gateway", "ai_gw_sleep", 2);
+  else l.add(gw[0] && strcmp(gw, "-") ? "Wake gateway" : "Wake gateway ?", "ai_gw_wake", 3);
   l.add("Web UI \xE2\x86\xBB", "ai_webui", 2);
   l.add("Proxy \xE2\x86\xBB", "ai_proxy", 2);
 }
@@ -1173,6 +1178,10 @@ static void buildEmbed(cJSON *embed, const char *footerText, bool standing) {
     else if (!strcmp(w1, "none")) snprintf(v, sizeof v, "all running");
     else snprintf(v, sizeof v, "down: %s", w1);
     addField(fields, "Services", v);
+    aiField("gw", w1, sizeof w1);   // the on-demand gateway: asleep is normal
+    if (!strcmp(w1, "asleep")) addField(fields, "Gateway", "asleep (on demand)");
+    else if (!strcmp(w1, "awake")) addField(fields, "Gateway", "awake");
+    else if (w1[0] && strcmp(w1, "-")) addField(fields, "Gateway", w1);
     aiField("last", w1, sizeof w1);
     if (w1[0] && strcmp(w1, "-")) addField(fields, "Last action", w1);
     double vram = pcStat("ai.vram_mb"), temp = pcStat("ai.gpu_temp");
@@ -1239,7 +1248,7 @@ static void buildComponents(cJSON *data, PanelView view, bool standing) {
     case PANEL_CONFIRM_REBOOT: confirmRow(comps, "Yes, restart board", "reboot_confirm", 4); return;
     case PANEL_CONFIRM_AI_FORCE: confirmRow(comps, "Yes, force unload", "ai_force_confirm", 4); return;
     case PANEL_CONFIRM_AI_RELOAD: confirmRow(comps, "Yes, reload", "ai_reload_confirm", 4); return;
-    case PANEL_CONFIRM_AI_GATEWAY: confirmRow(comps, "Yes, restart gateway", "ai_gw_confirm", 4); return;
+    case PANEL_CONFIRM_AI_GATEWAY: confirmRow(comps, "Yes, sleep gateway", "ai_gw_confirm", 4); return;
     case PANEL_NORMAL: break;
   }
 
@@ -1567,9 +1576,14 @@ static bool aiButton(const char *cid, const char *id, const char *token, bool st
   static const Confirm CONFIRMS[] = {
     {"ai_force", PANEL_CONFIRM_AI_FORCE, "Force unload the model? A running request is cut off."},
     {"ai_reload", PANEL_CONFIRM_AI_RELOAD, "Reload the model? A running request is cut off."},
-    {"ai_gw", PANEL_CONFIRM_AI_GATEWAY, "Restart the OpenClaw gateway? It kills an active run."}};
-  for (const Confirm &c : CONFIRMS)
-    if (!strcmp(cid, c.cid)) { sendPanelResponse(id, token, 7, standing, c.view, c.ask); return true; }
+    {"ai_gw_sleep", PANEL_CONFIRM_AI_GATEWAY, "Put the gateway to sleep? An agent run is active and gets cut off."}};
+  for (const Confirm &c : CONFIRMS) {
+    if (strcmp(cid, c.cid)) continue;
+    // sleeping an idle gateway needs no question: only an agent run is lost
+    if (c.view == PANEL_CONFIRM_AI_GATEWAY && !(pcStat("ai.agent") >= 1)) { cid = "ai_gw_confirm"; break; }
+    sendPanelResponse(id, token, 7, standing, c.view, c.ask);
+    return true;
+  }
 
   struct Act { const char *cid, *cmd, *what; };
   static const Act ACTS[] = {
@@ -1580,7 +1594,8 @@ static bool aiButton(const char *cid, const char *id, const char *token, bool st
     {"ai_warm", "gateway warm", "Gateway cache warm-up"},
     {"ai_ctx_default", "model ctx default", "Context 128K"},
     {"ai_ctx_heavy", "model ctx heavy", "Context 256K"},
-    {"ai_gw_confirm", "restart gateway", "Gateway restart"},
+    {"ai_gw_confirm", "stop gateway", "Gateway asleep (a bot message wakes it)"},
+    {"ai_gw_wake", "start gateway", "Gateway waking (~2 min to Discord-ready)"},
     {"ai_webui", "restart webui", "Web UI restart"},
     {"ai_proxy", "restart wake-proxy", "Wake proxy restart"},
     {"ai_guard", "guard check", "Guard check"}};

@@ -1063,7 +1063,9 @@ partial class PcStats : ServiceBase {
     sendNow.Set();
   }
 
-  // "model=asleep ctx=- want=128k idle=20 keep=on busy=0 down=none last=load:ok"
+  // "model=asleep ctx=- want=128k idle=20 keep=on busy=0 gw=asleep down=none last=load:ok"
+  // The OpenClaw gateway runs on demand (LocalAIHost GATEWAY_ON_DEMAND): a
+  // stopped gateway is gw=asleep, its normal idle state, not a down service.
   static string AiStatusLine(Dictionary<string, object> d) {
     if (d == null) return "";
     var sb = new StringBuilder();
@@ -1078,13 +1080,19 @@ partial class PcStats : ServiceBase {
     object busy = d.ContainsKey("busy") ? d["busy"] : null;
     sb.Append(" busy=").Append(busy is bool && (bool)busy ? "1" : "0");
     var down = new List<string>();
+    string gw = "-";
     Dictionary<string, object> children = GetDict(d, "children");
     if (children != null) {
       foreach (KeyValuePair<string, object> kv in children) {
         string st = Word(kv.Value as Dictionary<string, object>, "state");
+        if (kv.Key == "gateway") {
+          gw = st == "running" || st == "external" ? "awake" : st == "stopped" ? "asleep" : st;
+          if (st == "stopped") continue;
+        }
         if (st != "running" && st != "external") down.Add(kv.Key + ":" + st);
       }
     }
+    sb.Append(" gw=").Append(gw);
     sb.Append(" down=").Append(down.Count == 0 ? "none" : string.Join(",", down));
     Dictionary<string, object> last = GetDict(d, "last");
     sb.Append(" last=").Append(last == null ? "-" : Word(last, "action").Replace(' ', '_') + ":" + Word(last, "result").Replace(' ', '_'));

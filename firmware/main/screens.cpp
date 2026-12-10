@@ -1365,7 +1365,7 @@ static void drawAiUsage(LGFX_Sprite &c) {
   c.setFont(fontSmall());
   c.setTextColor(C_DIM);
   c.setTextDatum(lgfx::textdatum_t::top_left);
-  c.drawString(LOCAL_AI_MODEL_NAME, 12, 298);
+  c.drawString(LOCAL_AI_LABEL, 12, 298);
   c.setTextColor(C_FAINT);
 
   double reqs = pcStat("ai.requests");
@@ -1391,7 +1391,7 @@ static void drawLocalAi(LGFX_Sprite &c) {
   c.setFont(fontBody());
   c.setTextColor(C_TEXT);
   c.setTextDatum(lgfx::textdatum_t::top_left);
-  c.drawString(LOCAL_AI_MODEL_FULL, 12, 26);
+  c.drawString(LOCAL_AI_LABEL_FULL, 12, 26);
 
   const char *phase = pcText("ai.phase_name");
   if (!strcmp(phase, "asleep")) phase = "Not Active";
