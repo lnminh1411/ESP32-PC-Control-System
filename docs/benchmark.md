@@ -7,7 +7,8 @@ The dated sections below were measured at the time, the ones before
 [firmware.md](firmware.md#psram-hardening)).
 Run it again with the console command `bench all` (`bench usage` for memory use only,
 `bench usb <KB>` for USB),
-and time Wi-Fi from the PC with
+and time Wi-Fi from the PC with `python scripts/wifi_speed.py` (both directions: `GET /bench`
+down, `POST /bench` up) or
 `curl -o NUL -H "X-OTA-Pass: <OTA_PASS>" -w "%{speed_download}\n" http://<board-ip>/bench?kb=4096`.
 
 ## Usage

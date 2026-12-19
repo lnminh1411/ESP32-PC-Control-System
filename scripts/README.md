@@ -214,6 +214,16 @@ chunk>`, `layout end`), or over HTTP with `--host` (`PUT /layout`, header
 `X-OTA-Pass` from the `OTA_PASS` environment variable, else read from
 `settings.h`). See [docs/layouts.md](../docs/layouts.md).
 
+### wifi_speed.py
+
+Board Wi-Fi throughput both ways: `GET /bench?kb=N` (board to PC) and
+`POST /bench` (PC to board), 3 runs each, Mbit/s and median. Password as
+for layout_upload.py (`OTA_PASS` env var, else `settings.h`; never printed).
+
+```bash
+python scripts/wifi_speed.py [--host 192.168.1.7] [--kb 2048] [--runs 3]
+```
+
 ### make_vlw.py
 
 Converts a TTF/OTF font to a LovyanGFX smooth (anti-aliased) VLW font and

@@ -82,6 +82,31 @@ static esp_err_t benchGetHandler(httpd_req_t *req) {
   return benchHttpHandler(req);
 }
 
+// Upload half of the Wi-Fi test (scripts/wifi_speed.py; GET /bench is the
+// download half): reads the body, drops it, answers "<bytes> B in <ms> ms".
+static esp_err_t benchPostHandler(httpd_req_t *req) {
+  if (!passOk(req)) return ESP_OK;
+  static char buf[4096];
+  int remaining = req->content_len, total = 0;
+  uint32_t t0 = nowMs(), lastDataMs = t0;
+  while (remaining > 0) {
+    int r = httpd_req_recv(req, buf, remaining < (int)sizeof buf ? remaining : (int)sizeof buf);
+    if (r <= 0) {
+      if (r == HTTPD_SOCK_ERR_TIMEOUT && nowMs() - lastDataMs < UPLOAD_STALL_MS) continue;
+      return ESP_FAIL;
+    }
+    lastDataMs = nowMs();
+    total += r;
+    remaining -= r;
+  }
+  uint32_t ms = nowMs() - t0;
+  char out[64];
+  snprintf(out, sizeof out, "%d B in %lu ms\n", total, (unsigned long)ms);
+  logMsg("bench wifi: got %d KB in %lu ms (%.1f Mbit/s)", total / 1024, (unsigned long)ms, ms ? total * 0.008 / ms : 0.0);
+  httpd_resp_set_type(req, "text/plain");
+  return httpd_resp_send(req, out, HTTPD_RESP_USE_STRLEN);
+}
+
 static esp_err_t layoutPutHandler(httpd_req_t *req) {
   if (!passOk(req)) return ESP_OK;
 
@@ -360,6 +385,9 @@ void netPoll() {
         .user_ctx = nullptr
       };
       httpd_register_uri_handler(httpServer, &get_bench);
+
+      httpd_uri_t post_bench = {.uri = "/bench", .method = HTTP_POST, .handler = benchPostHandler, .user_ctx = nullptr};
+      httpd_register_uri_handler(httpServer, &post_bench);
 
       logMsg("http: ready at %s.local / %s", NET_HOSTNAME, ip);
     }
