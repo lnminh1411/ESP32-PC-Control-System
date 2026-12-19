@@ -26,6 +26,12 @@
 #ifndef DISCORD_CH_CONTROL
 #define DISCORD_CH_CONTROL ""
 #endif
+#ifndef DISCORD_CH_CLAUDE
+#define DISCORD_CH_CLAUDE ""
+#endif
+#ifndef DISCORD_CH_AGY
+#define DISCORD_CH_AGY ""
+#endif
 #ifndef DISCORD_SHOT_WEBHOOK
 #define DISCORD_SHOT_WEBHOOK ""
 #endif

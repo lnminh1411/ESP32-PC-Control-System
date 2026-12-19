@@ -20,6 +20,8 @@
 #define DISCORD_CH_WEATHER ""   // #weather-announcement: rain alerts, morning forecast
 #define DISCORD_CH_LOG     ""   // #logging: the board's log, posted in batches
 #define DISCORD_CH_CONTROL ""   // #control: a standing control panel with buttons
+#define DISCORD_CH_CLAUDE  ""   // #claude: the PC's Agent Bridge relays Claude CLI here; the board posts "PC is off" / "Agent bridge unreachable"
+#define DISCORD_CH_AGY     ""   // #antigravity: the same for agy (empty = off; either set = board reads guild messages)
 // Discord webhook for the Screenshot button: a screenshot of the PC desktop
 // is posted here, then auto-deleted after 5 min. Make one at #logging ->
 // Edit Channel -> Integrations -> Webhooks. Empty = the button is disabled.

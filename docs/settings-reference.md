@@ -118,7 +118,7 @@ The secrets are described in [settings.md](settings.md).
 | `PC_DRIVE_LABEL` | `"C:"` | drive card (c_used / c_total) |
 | `PC_DRIVE_WARN_PCT` | `85.0` | drive used %, yellow |
 | `PC_DRIVE_BAD_PCT` | `95.0` | drive used %, red |
-| `LOCAL_AI_LABEL` | `"Qwen4 35B"` | local model name on the Local AI face (display only; the served alias stays `occamy-1.0-fit-quality`) |
+| `LOCAL_AI_LABEL` | `"Qwen4 35B"` | local model name on the Local AI face |
 | `LOCAL_AI_LABEL_FULL` | `"Qwen4 35B-A3B"` | the same, full, on the working face |
 
 ## PC case RGB and fans (PcHwCtl names, Discord RGB / Fan tabs)

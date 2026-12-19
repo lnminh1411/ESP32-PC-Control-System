@@ -53,7 +53,7 @@ category dropdown; picking one swaps the controls below it:
 | PC Fan Control | Each fan's speed, rpm and temperature, the RX 6600 and RTX 3050 included (with Zero RPM) | Target (All fans, Case fans, one case fan, RX 6600, RTX 3050), speed (held 5/15/60 min) and curve dropdowns; a Zero RPM dropdown in place of the curve for a GPU; Auto releases the override |
 | PC GPU Tuning | The RX 6600's tuning profile (PcHwCtl), what is on the GPU now, the stability guard, clock, load and temperature | A profile dropdown (the names come from PcHwCtl's `tune list`; `stock` = driver defaults); Reset stability (red while the guard has tripped). When the guard trips (display driver crashes or a bluescreen: PcHwCtl puts the GPU back on stock), the board posts "GPU tuning tripped" with the reason to #pc-announcement and the phone |
 | PC Monitor Control | Each monitor's power and brightness, numbered from the left | Target (one monitor or all), brightness in 10 % steps (DDC/CI); a power button per monitor ("Mon 2: on", a press switches it through its power method in PcHwCtl); All on / All off (each monitor's power method, plus Windows' display off). With more than 4 monitors the per-monitor buttons give way to Target on / off |
-| Local Agent Control | Local model, phase, context, auto-unload, keep awake, services, gateway (asleep is its normal on-demand idle state), VRAM | Load, unload, force unload and reload (both ask first), warm cache, guard check; context (shows the next load's size, a press switches 128K / 256K), auto-unload, keep awake; Wake gateway (`start gateway`, ~2 min to Discord-ready) or Sleep gateway (`stop gateway`, asks first during an agent run; a bot message wakes it again); restart (↻) the Web UI or proxy |
+| Local Agent Control | Local model, phase, context, auto-unload, keep awake, services, gateway (asleep is its normal on-demand idle state), VRAM | Load, Unload, Force off and Reload (both ask first), Warm cache, Guard test; Ctx (shows the next load's size, a press switches 128K / 256K), Unload (auto-unload minutes), Keep awake; Wake GW (`start gateway`, ~2 min to Discord-ready) or Sleep GW (`stop gateway`, asks first during an agent run; a bot message wakes it again); restart (↻) the Web UI or proxy. Labels stay at 10 characters or less so three fit a phone row |
 | ESP32 Board Control | Uptime, Wi-Fi, internal RAM, PSRAM, last restart reason, status LED | Status LED max brightness (10 % steps) and on/off (both saved); Reboot board (asks first), Weather ↻ (refresh), Discord ↻ (reconnect) |
 | ESP32 Display Control | Each panel's screen and backlight | A screen dropdown per panel (each with an Auto option; saved like `face`, so a pinned screen stays across restarts); a brightness dropdown for all panels (5 % steps + Off, saved) |
 
@@ -102,3 +102,24 @@ Set it up with one line in settings.h (keeps the config in one place):
 
 Empty (the default) disables the button: it answers "no screenshot webhook in
 settings.h".
+
+## Agent Bridge channels
+
+The PC's Discord Agent Bridge (`E:\Discord Agent Bridge`, a Rust service) runs a
+second gateway session on the same `DISCORD_TOKEN`. It relays Claude CLI in
+`DISCORD_CH_CLAUDE` and agy in `DISCORD_CH_AGY`, registers global slash commands,
+and uses the custom_id prefix `ab:`. The board's side:
+
+- **Interactions it leaves alone** (no ack, no reply): slash commands other than
+  `/actions`, components and modal submits whose custom_id starts with `ab:`,
+  and every autocomplete. The board's guild `/actions` registration is unchanged.
+- **Intents**: `GUILD_MESSAGES | GUILD_MESSAGE_REACTIONS` (1536) only while one of
+  the two channel keys is set, else 0. Message events from other channels
+  (each #logging post comes back as one) are skipped before the JSON parse.
+- **Notices** on an owner message in either channel: the PC off (board's power
+  state) gives "PC is off" at once; the PC on waits 20 s for the bridge's 👀
+  reaction (from the bot's own user id) and else gives "Agent bridge
+  unreachable". One notice per channel a minute, red embed, footer
+  `auto-delete 300s`; the board deletes it after 300 s. The bridge's startup
+  sweep deletes any whose footer time has passed, which covers a board reboot.
+  No Pushover copy. "Claude / agy not logged in" notices are the bridge's own.

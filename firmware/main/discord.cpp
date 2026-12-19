@@ -800,6 +800,9 @@ static const char *aiField(const char *key, char *buf, size_t size) {
 }
 
 // 12 buttons, 4 rows. Context is one button that switches to the other size.
+// Labels stay at 10 characters or less: addButtonGrid pads every label to the
+// widest, and a 13-14 character one ("Wake gateway ?") cut the row off on a
+// phone (2026-12-19).
 static void addAiButtons(BtnList &l) {
   char idle[8], keep[8], want[8];
   aiField("idle", idle, sizeof idle);
@@ -810,26 +813,26 @@ static void addAiButtons(BtnList &l) {
   l.add("Load", "ai_load", 3);
   l.add("Unload", "ai_unload", 2);
   l.add("Reload", "ai_reload", 4);
-  l.add("Force unload", "ai_force", 4);
+  l.add("Force off", "ai_force", 4);
   l.add("Warm cache", "ai_warm", 2);
-  l.add("Guard check", "ai_guard", 2);
+  l.add("Guard test", "ai_guard", 2);
 
   bool heavy = !strcmp(want, "256k"), normal = !strcmp(want, "128k");   // unknown: a press asks for 128K
-  l.add(heavy ? "Context 256K" : normal ? "Context 128K" : "Context ?", normal ? "ai_ctx_heavy" : "ai_ctx_default", 1);
+  l.add(heavy ? "Ctx 256K" : normal ? "Ctx 128K" : "Ctx ?", normal ? "ai_ctx_heavy" : "ai_ctx_default", 1);
   char label[32];   // auto-unload after this many idle minutes
-  if (!idle[0] || !strcmp(idle, "-")) snprintf(label, sizeof label, "Unload: ?");
-  else if (atoi(idle) == 0) snprintf(label, sizeof label, "Unload: off");
-  else snprintf(label, sizeof label, "Unload: %.4sm", idle);
+  if (!idle[0] || !strcmp(idle, "-")) snprintf(label, sizeof label, "Unload ?");
+  else if (atoi(idle) == 0) snprintf(label, sizeof label, "Unload off");
+  else snprintf(label, sizeof label, "Unload %.3sm", idle);
   l.add(label, "ai_idle", 2);
   bool awake = !strcmp(keep, "on");
-  l.add(awake ? "\xE2\x9C\x93 Keep awake" : keep[0] && strcmp(keep, "-") ? "Keep awake" : "Keep awake ?", "ai_keep", awake ? 1 : 2);
+  l.add(awake ? "\xE2\x9C\x93 Awake" : keep[0] && strcmp(keep, "-") ? "Keep awake" : "Awake ?", "ai_keep", awake ? 1 : 2);
 
   // The OpenClaw gateway runs on demand (LocalAIHost GATEWAY_ON_DEMAND): asleep
   // is its normal idle state, a bot message or Wake starts it (~2 min).
   char gw[12];
   aiField("gw", gw, sizeof gw);
-  if (!strcmp(gw, "awake")) l.add("Sleep gateway", "ai_gw_sleep", 2);
-  else l.add(gw[0] && strcmp(gw, "-") ? "Wake gateway" : "Wake gateway ?", "ai_gw_wake", 3);
+  if (!strcmp(gw, "awake")) l.add("Sleep GW", "ai_gw_sleep", 2);
+  else l.add(gw[0] && strcmp(gw, "-") ? "Wake GW" : "Wake GW ?", "ai_gw_wake", 3);
   l.add("Web UI \xE2\x86\xBB", "ai_webui", 2);
   l.add("Proxy \xE2\x86\xBB", "ai_proxy", 2);
 }
@@ -2175,6 +2178,190 @@ static void heartbeatService() {
   gotAck = true;
 }
 
+// ---- Agent Bridge channels ----
+// The PC's Discord Agent Bridge (E:\Discord Agent Bridge) runs a second
+// gateway session on this bot's token. It relays Claude CLI in
+// DISCORD_CH_CLAUDE and agy in DISCORD_CH_AGY, owns every slash command but
+// /actions and every "ab:" custom_id, and reacts U+1F440 to each owner message
+// it takes. The board only tells the owner when a message there can't get
+// through: "PC is off" at once, or "Agent bridge unreachable" when the PC is on
+// but no reaction comes within 20 s. A notice carries the footer
+// "auto-delete 300s": the board deletes it after 300 s, and the bridge's
+// startup sweep deletes any the board lost to a reboot (keep that format).
+static const char *const BRIDGE_CH[2] = {DISCORD_CH_CLAUDE, DISCORD_CH_AGY};
+static const char *const BRIDGE_CH_NAME[2] = {"claude", "agy"};
+constexpr uint32_t BRIDGE_WAIT_MS = 20000;      // the bridge's reaction, or the notice
+constexpr uint32_t BRIDGE_GAP_MS = 60000;       // one notice per channel this often at most
+constexpr int BRIDGE_NOTICE_TTL_S = 300;
+static bool bridgeOn() { return DISCORD_CH_CLAUDE[0] || DISCORD_CH_AGY[0]; }
+static char selfId[24];                         // the bot's user id, from READY (websocket task)
+
+struct BridgeEv { uint8_t react; int8_t ch; char msg[24]; };   // owner message, or our own reaction
+static QueueHandle_t bridgeQueue;               // websocket task -> bot task
+struct BridgeSlot { char msg[24]; int8_t ch; uint32_t atMs; };
+static BridgeSlot bridgeWait[4], bridgeNotice[4];   // (bot task only)
+static uint32_t bridgeLastNoticeMs[2];
+
+static int bridgeChIndex(const char *id) {
+  for (int i = 0; i < 2; i++)
+    if (BRIDGE_CH[i][0] && id && !strcmp(id, BRIDGE_CH[i])) return i;
+  return -1;
+}
+
+static BridgeSlot *bridgeFree(BridgeSlot *ring) {   // an empty slot, else the oldest
+  BridgeSlot *old = &ring[0];
+  for (int i = 0; i < 4; i++) {
+    if (!ring[i].msg[0]) return &ring[i];
+    if ((int32_t)(ring[i].atMs - old->atMs) < 0) old = &ring[i];
+  }
+  return old;
+}
+
+// Interactions the bridge answers: no reply and no ack from the board, or
+// the board's answer would beat the bridge's
+static bool bridgeOwnsInteraction(cJSON *d) {
+  cJSON *jType = cJSON_GetObjectItem(d, "type"), *data = cJSON_GetObjectItem(d, "data");
+  int type = jType ? jType->valueint : 0;
+  if (type == 4) return true;   // autocomplete: the board has none
+  if (type == 2) {
+    cJSON *jName = data ? cJSON_GetObjectItem(data, "name") : nullptr;
+    return !jName || !cJSON_IsString(jName) || strcmp(jName->valuestring, "actions");
+  }
+  if (type == 3 || type == 5) {
+    cJSON *jCid = data ? cJSON_GetObjectItem(data, "custom_id") : nullptr;
+    return jCid && cJSON_IsString(jCid) && !strncmp(jCid->valuestring, "ab:", 3);
+  }
+  return false;
+}
+
+// Guild message events (intents 1536, only while a bridge channel is set) are
+// most of the gateway traffic: each #logging batch comes back as
+// MESSAGE_CREATE. One outside the bridge channels is skipped before the full
+// parse; only its sequence number is read. False: parse it as usual.
+static bool bridgeSkipFrame(const char *js) {
+  if (!strstr(js, "\"t\":\"MESSAGE_")) return false;
+  char q[28];
+  for (int i = 0; i < 2; i++) {
+    if (!BRIDGE_CH[i][0]) continue;
+    snprintf(q, sizeof q, "\"%s\"", BRIDGE_CH[i]);
+    if (strstr(js, q)) return false;
+  }
+  const char *sp = strstr(js, "\"s\":"), *dp = strstr(js, "\"d\":");
+  if (!sp || (dp && dp < sp)) return false;   // not the top-level key for sure: full parse
+  char *end;
+  long v = strtol(sp + 4, &end, 10);
+  if (end == sp + 4) return false;
+  seq = (int32_t)v;
+  return true;
+}
+
+// MESSAGE_CREATE / MESSAGE_REACTION_ADD in a bridge channel (websocket task)
+static void bridgeGatewayEvent(const char *t, cJSON *data) {
+  if (!bridgeQueue || !data) return;
+  cJSON *jCh = cJSON_GetObjectItem(data, "channel_id");
+  int ch = bridgeChIndex(jCh && cJSON_IsString(jCh) ? jCh->valuestring : nullptr);
+  if (ch < 0) return;
+  BridgeEv e = {};
+  e.ch = (int8_t)ch;
+  cJSON *jMsg;
+  if (!strcmp(t, "MESSAGE_CREATE")) {
+    cJSON *author = cJSON_GetObjectItem(data, "author");
+    cJSON *aId = author ? cJSON_GetObjectItem(author, "id") : nullptr;
+    if (!aId || !cJSON_IsString(aId) || strcmp(aId->valuestring, DISCORD_OWNER_ID)) return;
+    jMsg = cJSON_GetObjectItem(data, "id");
+  } else if (!strcmp(t, "MESSAGE_REACTION_ADD")) {
+    cJSON *uId = cJSON_GetObjectItem(data, "user_id");
+    cJSON *emoji = cJSON_GetObjectItem(data, "emoji");
+    cJSON *eName = emoji ? cJSON_GetObjectItem(emoji, "name") : nullptr;
+    bool mine = selfId[0] && uId && cJSON_IsString(uId) && !strcmp(uId->valuestring, selfId);
+    bool eyes = eName && cJSON_IsString(eName) && !strcmp(eName->valuestring, "\xF0\x9F\x91\x80");   // U+1F440
+    if (!mine || !eyes) {
+      logMsg("discord: #%s reaction ignored (%s, emoji %s)", BRIDGE_CH_NAME[ch],
+             !selfId[0] ? "own id unknown" : mine ? "ours" : "someone else's", eyes ? "eyes" : "other");
+      return;
+    }
+    e.react = 1;
+    jMsg = cJSON_GetObjectItem(data, "message_id");
+  } else {
+    return;
+  }
+  if (!jMsg || !cJSON_IsString(jMsg)) return;
+  strlcpy(e.msg, jMsg->valuestring, sizeof e.msg);
+  logMsg("discord: #%s %s %s", BRIDGE_CH_NAME[ch], e.react ? "bridge reacted to" : "owner message", e.msg);
+  xQueueSend(bridgeQueue, &e, 0);
+}
+
+static void bridgeNoticePost(int ch, bool pcOff) {
+  const char *title = pcOff ? "PC is off" : "Agent bridge unreachable";
+  if (bridgeLastNoticeMs[ch] && nowMs() - bridgeLastNoticeMs[ch] < BRIDGE_GAP_MS) {
+    logMsg("discord: #%s notice \"%s\" held back (one a minute)", BRIDGE_CH_NAME[ch], title);
+    return;
+  }
+  bridgeLastNoticeMs[ch] = nowMs() | 1;
+  cJSON *root = cJSON_CreateObject();
+  cJSON *embeds = cJSON_AddArrayToObject(root, "embeds");
+  cJSON *embed = cJSON_CreateObject();
+  cJSON_AddStringToObject(embed, "title", title);
+  cJSON_AddStringToObject(embed, "description", pcOff ? "Your message was not delivered. Wake the PC from #control."
+                                                      : "PC is on but the bridge service is not answering.");
+  cJSON_AddNumberToObject(embed, "color", 0xED4245);
+  char foot[32];
+  snprintf(foot, sizeof foot, "auto-delete %ds", BRIDGE_NOTICE_TTL_S);   // the bridge's sweep parses this
+  cJSON *footer = cJSON_AddObjectToObject(embed, "footer");
+  cJSON_AddStringToObject(footer, "text", foot);
+  addItem(embeds, embed);
+  char *body = cJSON_PrintUnformatted(root);
+  cJSON_Delete(root);
+  if (!body) return;
+  static char *out = (char *)psramCalloc(4096);
+  char path[96];
+  snprintf(path, sizeof path, "/channels/%.30s/messages", BRIDGE_CH[ch]);
+  int code = rest("POST", path, body, out, out ? 4096 : 0);
+  free(body);
+  logMsg("discord: #%s notice \"%s\" -> %d", BRIDGE_CH_NAME[ch], title, code);
+  if (code < 200 || code >= 300 || !out) return;
+  cJSON *m = cJSON_Parse(out);
+  cJSON *jId = m ? cJSON_GetObjectItem(m, "id") : nullptr;
+  if (jId && cJSON_IsString(jId)) {
+    BridgeSlot *n = bridgeFree(bridgeNotice);
+    strlcpy(n->msg, jId->valuestring, sizeof n->msg);
+    n->ch = (int8_t)ch;
+    n->atMs = nowMs();
+  }
+  cJSON_Delete(m);
+}
+
+// Bot task: owner messages wait for the bridge's reaction; notices expire
+static void bridgeService() {
+  if (!bridgeQueue) return;
+  BridgeEv e;
+  while (xQueueReceive(bridgeQueue, &e, 0) == pdTRUE) {
+    if (e.react) {
+      for (BridgeSlot &w : bridgeWait)
+        if (w.msg[0] && !strcmp(w.msg, e.msg)) w.msg[0] = 0;
+    } else if (pcState() != PC_ON) {
+      bridgeNoticePost(e.ch, true);
+    } else {
+      BridgeSlot *w = bridgeFree(bridgeWait);
+      strlcpy(w->msg, e.msg, sizeof w->msg);
+      w->ch = e.ch;
+      w->atMs = nowMs();
+    }
+  }
+  for (BridgeSlot &w : bridgeWait) {
+    if (!w.msg[0] || nowMs() - w.atMs < BRIDGE_WAIT_MS) continue;
+    w.msg[0] = 0;
+    bridgeNoticePost(w.ch, pcState() != PC_ON);
+  }
+  for (BridgeSlot &n : bridgeNotice) {
+    if (!n.msg[0] || nowMs() - n.atMs < (uint32_t)BRIDGE_NOTICE_TTL_S * 1000) continue;
+    char path[160];
+    snprintf(path, sizeof path, "/channels/%.30s/messages/%.30s", BRIDGE_CH[n.ch], n.msg);
+    n.msg[0] = 0;
+    rest("DELETE", path, "");   // 404 (someone deleted it already) is fine
+  }
+}
+
 // ---- interaction queue ----
 // Gateway events arrive in the websocket task, which only copies each
 // interaction into ixQueue. The bot task acknowledges it at once (Discord's
@@ -2286,7 +2473,9 @@ static void identify() {
   cJSON_AddNumberToObject(d, "op", 2);
   cJSON *p = cJSON_AddObjectToObject(d, "d");
   cJSON_AddStringToObject(p, "token", DISCORD_TOKEN);
-  cJSON_AddNumberToObject(p, "intents", 0); // interactions arrive without any intent
+  // interactions arrive without any intent; the Agent Bridge channels need
+  // GUILD_MESSAGES (1 << 9) and GUILD_MESSAGE_REACTIONS (1 << 10), not MESSAGE_CONTENT
+  cJSON_AddNumberToObject(p, "intents", bridgeOn() ? (1 << 9) | (1 << 10) : 0);
   cJSON *props = cJSON_AddObjectToObject(p, "properties");
   cJSON_AddStringToObject(props, "os", "esp32");
   cJSON_AddStringToObject(props, "browser", NET_HOSTNAME);
@@ -2296,6 +2485,7 @@ static void identify() {
 }
 
 static void handleGatewayMessage(const char *jsonStr, size_t len) {
+  if (bridgeOn() && bridgeSkipFrame(jsonStr)) return;
   cJSON *d = cJSON_ParseWithLength(jsonStr, len);
   if (!d) return;
 
@@ -2343,6 +2533,8 @@ static void handleGatewayMessage(const char *jsonStr, size_t len) {
           if (user) {
             cJSON *uName = cJSON_GetObjectItem(user, "username");
             if (uName && uName->valuestring) username = uName->valuestring;
+            cJSON *uId = cJSON_GetObjectItem(user, "id");
+            if (uId && cJSON_IsString(uId)) strlcpy(selfId, uId->valuestring, sizeof selfId);
           }
         }
         logMsg("discord: online as %s", username);
@@ -2352,7 +2544,18 @@ static void handleGatewayMessage(const char *jsonStr, size_t len) {
           // queued: REST runs in the bot task, not on the websocket task's stack
           discordPost(DC_PC, "ESP32 PC Control is online", (netUp() && netIp()[0]) ? netIp() : "Wi-Fi down", 0x57F287);
         }
+      } else if (!strcmp(t, "MESSAGE_CREATE") || !strcmp(t, "MESSAGE_REACTION_ADD")) {
+        bridgeGatewayEvent(t, data);
       } else if (!strcmp(t, "INTERACTION_CREATE")) {
+        // the Agent Bridge's commands and "ab:" components: not the board's to answer
+        if (data && bridgeOwnsInteraction(data)) {
+          static bool logged;
+          if (!logged) {
+            logged = true;
+            logMsg("discord: interaction for the Agent Bridge, left to it (logged once)");
+          }
+          break;
+        }
         // someone else's clicks never reach the queue (where they could crowd
         // out the owner's) and get no answer: Discord shows "interaction failed"
         if (data && strcmp(ixUser(data), DISCORD_OWNER_ID) != 0) {
@@ -2479,6 +2682,7 @@ static void botTask(void *) {
     }
     ixService();   // heartbeat, then button clicks and slash commands
     panelLaterService();
+    bridgeService();   // Agent Bridge channels: notices when a message can't get through
     PcState pc = pcState();
     if (pc != lastPc && ready) {
       lastPc = pc;
@@ -2543,6 +2747,7 @@ void discordInit() {
   ixQueue = xQueueCreate(IX_QUEUE_DEPTH, sizeof(char *));
   notifyQueue = xQueueCreateWithCaps(NOTIFY_QUEUE_DEPTH, sizeof(NotifyMsg), MALLOC_CAP_SPIRAM);
   if (!notifyQueue) notifyQueue = xQueueCreate(NOTIFY_QUEUE_DEPTH, sizeof(NotifyMsg));
+  if (bridgeOn()) bridgeQueue = xQueueCreate(8, sizeof(BridgeEv));
   wsBuf = (char *)heap_caps_malloc(WS_BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!wsBuf) wsBuf = (char *)malloc(WS_BUF_SIZE);
   if (DISCORD_CH_LOG[0]) logRing = (char *)heap_caps_malloc(LOG_RING_SIZE, MALLOC_CAP_SPIRAM);
