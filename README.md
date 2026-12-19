@@ -27,6 +27,7 @@ This is the main project; the others work with it.
 |---|---|
 | [PC Hardware Control Service](https://github.com/lnminh1411/PC-Hardware-Control-Service) (PcHwCtl) | Windows service the helper calls over the `PcHwCtl` pipe: sensor feed, fans and RGB, monitors, power actions, Process Lasso night config, webcam presence and screenshots |
 | [Local LLM stack](https://github.com/lnminh1411/local-llm-stack) | Local AI stack. Its status shows on the panels, and the Discord Local Agent tab controls it through the helper's `!ai` relay |
+| [Discord Agent Bridge](https://github.com/lnminh1411/Discord-Agent-Bridge) | Rust Windows service (AgentBridge) that relays the Claude Code and agy CLIs to #claude and #antigravity, owner only. It shares the board's bot token; the board leaves its commands alone and posts "PC is off" / "Agent bridge unreachable" when a message there can't get through ([docs/discord.md](docs/discord.md#agent-bridge-channels)) |
 | [ESP32 Human Presence Radar](https://github.com/lnminh1411/ESP32-Human-Presence-Radar) | Add-on presence board (mmWave radar and ToF) for the presence rules (AFK, away, intruder lock, night). New; the link to this board is in development |
 
 ![All screen faces, captured from the board](docs/images/screens.png)
@@ -67,6 +68,9 @@ layout is real. What each panel shows and when: [docs/screens.md](docs/screens.m
 - **LocalAIHost:** a separate repo on the PC that hosts the local language
   model; the helper relays the board's local AI commands to it and polls its
   status hub.
+- **Discord Agent Bridge:** a separate repo on the PC (Rust service
+  AgentBridge) that relays Claude Code and agy to two Discord channels on the
+  board's bot token; the board only posts delivery notices there.
 - **Case:** a 3D-printed block, lid and display mask in
   [`enclosure/`](enclosure/).
 

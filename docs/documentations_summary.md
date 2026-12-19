@@ -1,7 +1,7 @@
 # Documentation summary
 
 Every Markdown doc in this repo, grouped by area. For how the board, the
-helper, PcHwCtl and LocalAIHost fit together across repos, see the system
+helper, PcHwCtl, LocalAIHost and the Discord Agent Bridge fit together across repos, see the system
 design doc `E:\System Architecture Documentation\ESP32 PC Control System\ESP32-PC-Control-System.md`
 (and its agent copy `ESP32-PC-Control-System.agents.md` in the same folder).
 Third-party READMEs under `firmware/components/lovyangfx/` and
@@ -36,7 +36,10 @@ Third-party READMEs under `firmware/components/lovyangfx/` and
 - [discord.md](discord.md): the board's own Discord bot: the four channels and
   their keys, Pushover copies and priorities, the control panel's eight tabs
   and their controls, confirm prompts and refresh timing, and the screenshot
-  flow (board -> helper -> PcHwCtl, webhook never on USB) with its setup.
+  flow (board -> helper -> PcHwCtl, webhook never on USB) with its setup,
+  and the Agent Bridge channels (sharing the bot token with the PC's
+  Discord Agent Bridge: what the board leaves alone, intents, PC-off and
+  bridge-unreachable notices with the `auto-delete 300s` footer).
 - [power-and-night.md](power-and-night.md): power control paths (wake by USB
   and Wake-on-LAN, power actions through PcHwCtl, HID fallback, reset opto),
   BIOS/Windows prerequisites, night mode, low power mode, the guards against

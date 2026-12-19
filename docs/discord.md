@@ -105,8 +105,9 @@ settings.h".
 
 ## Agent Bridge channels
 
-The PC's Discord Agent Bridge (`E:\Discord Agent Bridge`, a Rust service) runs a
-second gateway session on the same `DISCORD_TOKEN`. It relays Claude CLI in
+The PC's [Discord Agent Bridge](https://github.com/lnminh1411/Discord-Agent-Bridge)
+(`E:\Discord Agent Bridge`, Rust Windows service `AgentBridge`, MIT) runs a
+second gateway session on the same `DISCORD_TOKEN`; board side since e34ee93. It relays Claude CLI in
 `DISCORD_CH_CLAUDE` and agy in `DISCORD_CH_AGY`, registers global slash commands,
 and uses the custom_id prefix `ab:`. The board's side:
 
