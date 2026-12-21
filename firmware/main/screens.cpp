@@ -805,24 +805,24 @@ static void drawPcStats(LGFX_Sprite &c) {
   c.setTextDatum(lgfx::textdatum_t::top_left);
   c.drawString("FANS", 12, 244);
 
-  c.setTextColor(C_FAINT);
-  c.drawString("CPU", 12, 264);
-  double cpuFan = pcStat("cpu_fan");
-  if (isnan(cpuFan)) snprintf(buf, sizeof(buf), "--");
-  else snprintf(buf, sizeof(buf), "%.0f rpm", cpuFan);
-  c.setTextColor(C_TEXT);
-  c.setTextDatum(lgfx::textdatum_t::top_right);
-  c.drawString(buf, 110, 264);
-
-  c.setTextColor(C_FAINT);
-  c.setTextDatum(lgfx::textdatum_t::top_left);
-  c.drawString("SYS", 12, 284);
-  double sysFan = pcStat("sys_fan");
-  if (isnan(sysFan)) snprintf(buf, sizeof(buf), "--");
-  else snprintf(buf, sizeof(buf), "%.0f rpm", sysFan);
-  c.setTextColor(C_TEXT);
-  c.setTextDatum(lgfx::textdatum_t::top_right);
-  c.drawString(buf, 110, 284);
+  // Four rows, 14 px apart: CPU, SYS and both GPU fans. A GPU fan at 0 rpm
+  // is its Zero RPM mode (stopped while cool), shown as "stopped".
+  struct FanRow { const char *label, *key; bool gpu; };
+  static const FanRow FAN_ROWS[] = {{"CPU", "cpu_fan", false}, {"SYS", "sys_fan", false},
+                                    {"RX", "gpu1_fan", true}, {"RTX", "gpu2_fan", true}};
+  for (int r = 0; r < 4; r++) {
+    int y = 259 + r * 14;
+    c.setTextColor(C_FAINT);
+    c.setTextDatum(lgfx::textdatum_t::top_left);
+    c.drawString(FAN_ROWS[r].label, 12, y);
+    double rpm = pcStat(FAN_ROWS[r].key);
+    if (isnan(rpm)) snprintf(buf, sizeof(buf), "--");
+    else if (FAN_ROWS[r].gpu && rpm < 1) snprintf(buf, sizeof(buf), "stopped");
+    else snprintf(buf, sizeof(buf), "%.0f rpm", rpm);
+    c.setTextColor(FAN_ROWS[r].gpu && !isnan(rpm) && rpm < 1 ? C_DIM : C_TEXT);
+    c.setTextDatum(lgfx::textdatum_t::top_right);
+    c.drawString(buf, 110, y);
+  }
 
   // Drive C: card
   drawCard(c, 122, 238, 114, 78);
