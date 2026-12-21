@@ -70,7 +70,8 @@ def esptool(port, before, after, *cmd):
     out = []
     for line in p.stdout:
         # progress lines, and verify_flash's own failure for regions that only need writing
-        if not line.startswith(("Writing at 0x", "A fatal error occurred: Verify failed")):
+        if not line.startswith(("Writing at 0x", "A fatal error occurred: Verify failed",
+                                "ERROR: A fatal error occurred: Verification failed")):
             print(line, end="")
         out.append(line)
     return p.wait(), "".join(out)
@@ -86,10 +87,14 @@ def flash_changed(port):
     settings = fa["write_flash_args"]   # verify_flash patches the bootloader header with them, as write_flash does
     # the stub stays up for the write that follows
     _, out = esptool(port, "default_reset", "no_reset_stub", "verify_flash", *settings, *pairs)
-    verdicts = [l for l in out.splitlines() if l.startswith("-- verify")]
+    # one verdict per region: esptool 4 prints "-- verify OK (digest matched)",
+    # esptool 5 "Verification successful (digest matched)." / "Verification
+    # failed (digest mismatch)." (unread, every flash rewrote the 6 MB GIF pack)
+    verdicts = [l for l in out.splitlines() if l.startswith(("-- verify", "Verification successful", "Verification failed"))]
     if len(verdicts) != len(files):
         return None
-    changed = [(addr, pairs[2 * i + 1]) for i, (addr, _) in enumerate(files) if "OK" not in verdicts[i]]
+    changed = [(addr, pairs[2 * i + 1]) for i, (addr, _) in enumerate(files)
+               if "OK" not in verdicts[i] and not verdicts[i].startswith("Verification successful")]
     if not changed:
         print("Nothing changed on the board; restarting it")
         return esptool(port, "no_reset", "hard_reset", "chip_id")[0]
