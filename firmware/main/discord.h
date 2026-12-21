@@ -20,13 +20,11 @@
 //   DISCORD_CH_LOG      the board's log, batched into code blocks
 //   DISCORD_CH_CONTROL  one standing control panel message (the /actions
 //                       buttons), edited in place and kept up to date
-// PC and weather fall back to DISCORD_CHANNEL_ID when their own is empty.
 //
 // Setup (settings.h): create an application + bot at
 // discord.com/developers, invite it to your server with the "bot" and
 // "applications.commands" scopes, then fill DISCORD_TOKEN, DISCORD_APP_ID,
-// DISCORD_GUILD_ID, DISCORD_OWNER_ID (your user id) and optionally
-// DISCORD_CHANNEL_ID. No privileged intents are needed.
+// DISCORD_GUILD_ID, DISCORD_OWNER_ID (your user id) and the channel ids.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

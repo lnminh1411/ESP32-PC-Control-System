@@ -32,6 +32,12 @@
 #ifndef DISCORD_CH_AGY
 #define DISCORD_CH_AGY ""
 #endif
+#ifndef DISCORD_CH_ACT
+#define DISCORD_CH_ACT ""
+#endif
+#ifndef ACT_KEY
+#define ACT_KEY ""
+#endif
 #ifndef DISCORD_SHOT_WEBHOOK
 #define DISCORD_SHOT_WEBHOOK ""
 #endif

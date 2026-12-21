@@ -17,8 +17,7 @@ The Discord bot uses up to four channels, each set by its channel id in
 | `DISCORD_CH_CONTROL` | #control | One control panel message with the `/actions` controls, kept up to date |
 | `DISCORD_SHOT_WEBHOOK` | webhook URL | Where the Screenshot button posts (auto-deleted after 5 min); empty disables it |
 
-PC and weather posts fall back to `DISCORD_CHANNEL_ID` when their own key is
-empty. The bot also needs `DISCORD_TOKEN` (empty turns it off),
+An empty channel key turns that channel's posts off. The bot also needs `DISCORD_TOKEN` (empty turns it off),
 `DISCORD_APP_ID` and `DISCORD_GUILD_ID` (where `/actions` is registered). Only
 `DISCORD_OWNER_ID` can use the buttons; anyone else gets "Not allowed.".
 
@@ -124,3 +123,25 @@ and uses the custom_id prefix `ab:`. The board's side:
   `auto-delete 300s`; the board deletes it after 300 s. The bridge's startup
   sweep deletes any whose footer time has passed, which covers a board reboot.
   No Pushover copy. "Claude / agy not logged in" notices are the bridge's own.
+
+## Watch buttons (#act relay)
+
+Phone or watch buttons (e.g. Notify for Xiaomi's HTTP buttons) reach the board
+from anywhere through a Discord webhook; no port is opened at home.
+
+- **Settings**: `DISCORD_CH_ACT` (channel id) and `ACT_KEY` (secret). Both set =
+  on; the board then also asks for the `MESSAGE_CONTENT` intent (already enabled
+  in the Developer Portal for the Agent Bridge; without it the gateway refuses).
+- **Setup**: make a private #act channel, give the bot **Manage Messages** there,
+  add a webhook (Edit Channel > Integrations > Webhooks) and copy its URL.
+- **Button request**: `POST <webhook URL>`, header `Content-Type: application/json`,
+  body `{"content": "!act <name> <ACT_KEY>"}`.
+- **Names**: `wake`, `sleep`, `lock`, `shot`, `display_off`, `display_on`,
+  `hibernate`, `restart`, `shutdown` (same commands as the #control buttons, no
+  confirm step).
+- **Board side**: runs the action, logs `#act <name> -> <result>` to #logging,
+  deletes the message. A wrong key, unknown name or any other message in the
+  channel is deleted unrun. The watch gets no result back (Discord answers the
+  webhook POST itself, 204).
+- Anyone holding the webhook URL can post, but nothing runs without the key.
+

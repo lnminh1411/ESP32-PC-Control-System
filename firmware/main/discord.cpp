@@ -232,8 +232,7 @@ void discordPost(DiscordChannel ch, const char *title, const char *desc, uint32_
 }
 
 static const char *channelId(DiscordChannel ch) {
-  const char *id = ch == DC_WEATHER ? DISCORD_CH_WEATHER : DISCORD_CH_PC;
-  return id[0] ? id : DISCORD_CHANNEL_ID;
+  return ch == DC_WEATHER ? DISCORD_CH_WEATHER : DISCORD_CH_PC;
 }
 
 // ---- #logging: every log line, timestamped, posted in batches ----
@@ -2241,9 +2240,10 @@ static bool bridgeOwnsInteraction(cJSON *d) {
 static bool bridgeSkipFrame(const char *js) {
   if (!strstr(js, "\"t\":\"MESSAGE_")) return false;
   char q[28];
-  for (int i = 0; i < 2; i++) {
-    if (!BRIDGE_CH[i][0]) continue;
-    snprintf(q, sizeof q, "\"%s\"", BRIDGE_CH[i]);
+  const char *const keep[3] = {BRIDGE_CH[0], BRIDGE_CH[1], DISCORD_CH_ACT};
+  for (int i = 0; i < 3; i++) {
+    if (!keep[i][0]) continue;
+    snprintf(q, sizeof q, "\"%s\"", keep[i]);
     if (strstr(js, q)) return false;
   }
   const char *sp = strstr(js, "\"s\":"), *dp = strstr(js, "\"d\":");
@@ -2362,6 +2362,82 @@ static void bridgeService() {
   }
 }
 
+// ---- watch-button relay ----
+// Buttons on a phone or watch (e.g. Notify for Xiaomi) POST to a Discord
+// webhook in DISCORD_CH_ACT with the content "!act <name> <ACT_KEY>". The
+// board reads it from the gateway (MESSAGE_CONTENT intent, needed because a
+// webhook message never mentions the bot), runs the named action, logs the
+// result and deletes the message (the bot needs Manage Messages there). Any
+// message in the channel without the right key is deleted unrun.
+struct ActDef { const char *name, *cmd; };
+static const ActDef ACTS[] = {
+    {"wake", "wake"},              {"sleep", "power sleep"},       {"lock", "power lock"},
+    {"shot", "screenshot"},        {"display_off", "display off"}, {"display_on", "display on"},
+    {"hibernate", "power hibernate"}, {"restart", "power restart"}, {"shutdown", "power shutdown"}};
+constexpr int ACT_COUNT = sizeof ACTS / sizeof ACTS[0];
+static bool actOn() { return DISCORD_CH_ACT[0] && ACT_KEY[0]; }
+
+struct ActEv { int8_t act; char msg[24]; };   // act -1: delete only
+static QueueHandle_t actQueue;                // websocket task -> bot task
+
+static bool actKeyMatches(const char *k, size_t n) {   // constant time over the key
+  size_t want = strlen(ACT_KEY);
+  uint8_t diff = n != want;
+  for (size_t i = 0; i < want; i++) diff |= (uint8_t)(ACT_KEY[i] ^ (i < n ? k[i] : 0));
+  return !diff;
+}
+
+// MESSAGE_CREATE in DISCORD_CH_ACT (websocket task)
+static void actGatewayEvent(cJSON *data) {
+  if (!actQueue || !data) return;
+  cJSON *jCh = cJSON_GetObjectItem(data, "channel_id");
+  if (!jCh || !cJSON_IsString(jCh) || strcmp(jCh->valuestring, DISCORD_CH_ACT)) return;
+  cJSON *jMsg = cJSON_GetObjectItem(data, "id");
+  cJSON *author = cJSON_GetObjectItem(data, "author");
+  cJSON *aId = author ? cJSON_GetObjectItem(author, "id") : nullptr;
+  if (!jMsg || !cJSON_IsString(jMsg)) return;
+  if (selfId[0] && aId && cJSON_IsString(aId) && !strcmp(aId->valuestring, selfId)) return;   // our own
+  ActEv e = {};
+  e.act = -1;
+  strlcpy(e.msg, jMsg->valuestring, sizeof e.msg);
+  cJSON *jText = cJSON_GetObjectItem(data, "content");
+  const char *t = jText && cJSON_IsString(jText) ? jText->valuestring : "";
+  if (!strncmp(t, "!act ", 5)) {
+    const char *name = t + 5, *sp = strchr(name, ' ');
+    if (sp) {
+      const char *key = sp + 1;
+      size_t kn = strcspn(key, " \r\n");
+      bool keyOk = actKeyMatches(key, kn);
+      for (int i = 0; keyOk && i < ACT_COUNT; i++)
+        if (strlen(ACTS[i].name) == (size_t)(sp - name) && !strncmp(name, ACTS[i].name, sp - name)) e.act = (int8_t)i;
+      if (!keyOk) logMsg("discord: #act wrong key, message deleted unrun");
+      else if (e.act < 0) logMsg("discord: #act unknown action \"%.*s\"", (int)(sp - name) > 20 ? 20 : (int)(sp - name), name);
+    }
+  }
+  if (!t[0]) logMsg("discord: #act message with no content (Message Content intent off?)");
+  xQueueSend(actQueue, &e, 0);
+}
+
+// Bot task: run, log, delete
+static void actService() {
+  if (!actQueue) return;
+  ActEv e;
+  while (xQueueReceive(actQueue, &e, 0) == pdTRUE) {
+    if (e.act >= 0) {
+      char out[96];
+      runAndGetFirstLine(ACTS[e.act].cmd, out, sizeof out);
+      logMsg("discord: #act %s -> %s", ACTS[e.act].name, out);
+    }
+    char path[160];
+    snprintf(path, sizeof path, "/channels/%.30s/messages/%.30s", DISCORD_CH_ACT, e.msg);
+    int code = rest("DELETE", path, "");
+    if (code == 403) logMsg("discord: #act can't delete messages: give the bot Manage Messages in that channel");
+  }
+}
+
+// Guild message events the board reads: the bridge channels and #act
+static bool guildMsgsOn() { return bridgeOn() || actOn(); }
+
 // ---- interaction queue ----
 // Gateway events arrive in the websocket task, which only copies each
 // interaction into ixQueue. The bot task acknowledges it at once (Discord's
@@ -2474,8 +2550,11 @@ static void identify() {
   cJSON *p = cJSON_AddObjectToObject(d, "d");
   cJSON_AddStringToObject(p, "token", DISCORD_TOKEN);
   // interactions arrive without any intent; the Agent Bridge channels need
-  // GUILD_MESSAGES (1 << 9) and GUILD_MESSAGE_REACTIONS (1 << 10), not MESSAGE_CONTENT
-  cJSON_AddNumberToObject(p, "intents", bridgeOn() ? (1 << 9) | (1 << 10) : 0);
+  // GUILD_MESSAGES (1 << 9) and GUILD_MESSAGE_REACTIONS (1 << 10); #act also
+  // MESSAGE_CONTENT (1 << 15, privileged: on in the Developer Portal for the bridge)
+  int intents = guildMsgsOn() ? (1 << 9) | (1 << 10) : 0;
+  if (actOn()) intents |= 1 << 15;
+  cJSON_AddNumberToObject(p, "intents", intents);
   cJSON *props = cJSON_AddObjectToObject(p, "properties");
   cJSON_AddStringToObject(props, "os", "esp32");
   cJSON_AddStringToObject(props, "browser", NET_HOSTNAME);
@@ -2485,7 +2564,7 @@ static void identify() {
 }
 
 static void handleGatewayMessage(const char *jsonStr, size_t len) {
-  if (bridgeOn() && bridgeSkipFrame(jsonStr)) return;
+  if (guildMsgsOn() && bridgeSkipFrame(jsonStr)) return;
   cJSON *d = cJSON_ParseWithLength(jsonStr, len);
   if (!d) return;
 
@@ -2546,6 +2625,7 @@ static void handleGatewayMessage(const char *jsonStr, size_t len) {
         }
       } else if (!strcmp(t, "MESSAGE_CREATE") || !strcmp(t, "MESSAGE_REACTION_ADD")) {
         bridgeGatewayEvent(t, data);
+        if (!strcmp(t, "MESSAGE_CREATE")) actGatewayEvent(data);
       } else if (!strcmp(t, "INTERACTION_CREATE")) {
         // the Agent Bridge's commands and "ab:" components: not the board's to answer
         if (data && bridgeOwnsInteraction(data)) {
@@ -2682,7 +2762,8 @@ static void botTask(void *) {
     }
     ixService();   // heartbeat, then button clicks and slash commands
     panelLaterService();
-    bridgeService();   // Agent Bridge channels: notices when a message can't get through
+    bridgeService();
+    actService();      // #act: watch-button relay   // Agent Bridge channels: notices when a message can't get through
     PcState pc = pcState();
     if (pc != lastPc && ready) {
       lastPc = pc;
@@ -2748,6 +2829,8 @@ void discordInit() {
   notifyQueue = xQueueCreateWithCaps(NOTIFY_QUEUE_DEPTH, sizeof(NotifyMsg), MALLOC_CAP_SPIRAM);
   if (!notifyQueue) notifyQueue = xQueueCreate(NOTIFY_QUEUE_DEPTH, sizeof(NotifyMsg));
   if (bridgeOn()) bridgeQueue = xQueueCreate(8, sizeof(BridgeEv));
+  if (actOn()) actQueue = xQueueCreate(4, sizeof(ActEv));
+  logMsg("discord: #act relay %s", actOn() ? "on" : DISCORD_CH_ACT[0] || ACT_KEY[0] ? "off (needs both DISCORD_CH_ACT and ACT_KEY)" : "off");
   wsBuf = (char *)heap_caps_malloc(WS_BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!wsBuf) wsBuf = (char *)malloc(WS_BUF_SIZE);
   if (DISCORD_CH_LOG[0]) logRing = (char *)heap_caps_malloc(LOG_RING_SIZE, MALLOC_CAP_SPIRAM);

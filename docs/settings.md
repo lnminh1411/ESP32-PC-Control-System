@@ -47,8 +47,9 @@ feature is off.
 |---|---|
 | `WIFI_SSID`, `WIFI_PASS` | Wi-Fi (2.4 GHz) |
 | `DISCORD_TOKEN`, `DISCORD_APP_ID`, `DISCORD_GUILD_ID`, `DISCORD_OWNER_ID` | The Discord bot ([discord.md](discord.md)); setup steps are in `firmware/main/discord.h` |
-| `DISCORD_CHANNEL_ID`, `DISCORD_CH_PC`, `DISCORD_CH_WEATHER`, `DISCORD_CH_LOG`, `DISCORD_CH_CONTROL` | Channel ids |
+| `DISCORD_CH_PC`, `DISCORD_CH_WEATHER`, `DISCORD_CH_LOG`, `DISCORD_CH_CONTROL` | Channel ids |
 | `DISCORD_CH_CLAUDE`, `DISCORD_CH_AGY` | The PC's Discord Agent Bridge channels (Claude CLI, agy); the board posts "PC is off" / "Agent bridge unreachable" there ([discord.md](discord.md#agent-bridge-channels)). Empty = off. The bridge reads these and the four bot keys above from `settings.h` itself, so keep the `#define KEY "value"` form |
+| `DISCORD_CH_ACT`, `ACT_KEY` | Watch-button relay: webhook messages `!act <name> <ACT_KEY>` in that channel run an action ([discord.md](discord.md#watch-buttons-act-relay)). Both set = on; needs Message Content intent and Manage Messages in the channel |
 | `DISCORD_SHOT_WEBHOOK` | The Screenshot button's webhook. Compiled into both, but the board only checks it is set (empty = button off); the helper passes it to PcHwCtl, so it never crosses USB |
 | `LINK_KEY` | Shared key the board proves to the helper before it is trusted ([helper.md](helper.md#build-and-install)); 64 hex chars, `python -c "import secrets;print(secrets.token_hex(32))"`; rebuild both |
 | `OTA_PASS` | `PUT /layout` and `GET`/`POST /bench` (header `X-OTA-Pass`; 5 wrong tries lock the server 30 s) |
