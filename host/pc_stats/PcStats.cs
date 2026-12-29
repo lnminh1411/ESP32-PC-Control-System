@@ -2531,10 +2531,12 @@ partial class PcStats : ServiceBase {
   }
 
   static void Main(string[] args) {
-    // the user-session half and its test modes (AgyQuota.cs) want an STA thread
-    if (args.Length == 3 && args[0] == "--user") { RunSta(delegate() { AgyQuota.RunUser(args[1], args[2]); }); return; }
-    if (args.Length == 1 && args[0] == "--agy-once") { RunSta(AgyQuota.RunOnceTest); return; }
-    if (args.Length == 1 && args[0] == "--media") { RunSta(AgyQuota.RunMediaTest); return; }
+    // the user-session half and its test modes (AgyQuota.cs). They stay on this
+    // MTA thread: an STA one sleeping in RunLoop never pumped, so the finalizer
+    // hung on its WMI objects and no media object was ever freed (200 MB in 4 h)
+    if (args.Length == 3 && args[0] == "--user") { AgyQuota.RunUser(args[1], args[2]); return; }
+    if (args.Length == 1 && args[0] == "--agy-once") { AgyQuota.RunOnceTest(); return; }
+    if (args.Length == 1 && args[0] == "--media") { AgyQuota.RunMediaTest(); return; }
     if (args.Length == 1 && args[0] == "--agy-usage") {
       AgyUsage.Window w, f;
       bool ok = AgyUsage.Read(out w, out f);
@@ -2582,13 +2584,6 @@ partial class PcStats : ServiceBase {
     } else {
       ServiceBase.Run(new PcStats());
     }
-  }
-
-  static void RunSta(ThreadStart body) {
-    Thread t = new Thread(body) { Name = "user_main" };
-    t.SetApartmentState(ApartmentState.STA);
-    t.Start();
-    t.Join();
   }
 
   public PcStats() { ServiceName = "ESP32PcStats"; CanStop = true; CanShutdown = true; CanHandlePowerEvent = true; }

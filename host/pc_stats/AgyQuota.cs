@@ -1816,6 +1816,7 @@ static partial class AgyQuota {
 
   static void MediaLoop() {
     GlobalSystemMediaTransportControlsSessionManager mgr = null;
+    int polls = 0;
     while (true) {
       DateTime t0 = DateTime.UtcNow;
       try {
@@ -1823,6 +1824,10 @@ static partial class AgyQuota {
           mgr = AwaitWinRt(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
         }
         PollMedia(mgr);
+        // each poll's media properties hold a native copy of the cover until a
+        // collection (1 MB/s); disposing them breaks later polls, which get the
+        // same cached wrapper back. Every 5 s, under 1 ms on this small heap.
+        if (++polls % 20 == 0) GC.Collect();
       } catch (Exception ex) {
         Log("media error: " + ex.Message);
         mgr = null;
