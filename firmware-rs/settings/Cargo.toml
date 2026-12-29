@@ -1,0 +1,13 @@
+[package]
+name = "settings"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+own = []
+
+[dependencies]
+
+[lints]
+workspace = true

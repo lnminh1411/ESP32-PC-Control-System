@@ -5,8 +5,10 @@ GIFs listed in firmware/gifs/gifs.json. Format: gif_store.h.
     python scripts/gif_pack.py
 
 Each GIF is scaled to the panel's height and cropped (or padded black) to its
-width, quantized to RGB444 and given its own palette of at most 256 colours
-(the most used ones; the rest take the nearest palette colour). "every" keeps
+width and given its own palette of at most 255 RGB565 colours, picked to stay
+close to the picture. The pack holds each palette twice: cut to RGB444 with its
+GIF, for panels that share the bus, and whole after the last GIF ("P565"),
+for a GIF that plays alone. Readers that only know RGB444 stop before it. "every" keeps
 every Nth frame; the dropped frames' time goes to the frame kept before them.
 Frame 0 of each GIF stores the whole screen, every other frame only the pixels
 of its dirty rects against the frame before it in the GIF's loop. The rects
@@ -50,9 +52,14 @@ def fill_panel(img):
     return out
 
 
-def to444(img):
-    rgb = np.asarray(img, dtype=np.uint16) >> 4
-    return (rgb[..., 0] << 8) | (rgb[..., 1] << 4) | rgb[..., 2]
+def to565(img):
+    rgb = np.asarray(img, dtype=np.uint16)
+    return (rgb[..., 0] >> 3 << 11) | (rgb[..., 1] >> 2 << 5) | rgb[..., 2] >> 3
+
+
+def to444(c):
+    """What the board makes of an RGB565 colour on an RGB444 panel: the top bits."""
+    return (c >> 12 << 8) | ((c >> 7 & 15) << 4) | (c >> 1 & 15)
 
 
 def load_frames(path, every):
@@ -63,45 +70,52 @@ def load_frames(path, every):
         if i % every:   # dropped: shown as part of the frame kept before it
             durations[-1] += ms
             continue
-        frames.append(to444(fill_panel(fr.convert("RGB"))))
+        frames.append(to565(fill_panel(fr.convert("RGB"))))
         durations.append(ms)
     return frames, durations
 
 
 def rgb_of(c):
-    return np.stack([(c >> 8) & 15, (c >> 4) & 15, c & 15], axis=-1).astype(np.int32)
+    """RGB565 as 8 bits a channel."""
+    r, g, b = c >> 11 & 31, c >> 5 & 63, c & 31
+    return np.stack([r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2], axis=-1).astype(np.int32)
 
 
 def build_palette(frames):
-    """The 255 most used colours (commonest first; 255 is SKIP) and a colour -> index
-    table; the worst colour error as (RGB444 distance, share of pixels moved at all)."""
+    """At most 255 colours (commonest first; 255 is SKIP), a colour -> index table and
+    the mean colour error, of 255."""
+    montage = Image.fromarray(np.concatenate([rgb_of(f[::2, ::2]) for f in frames]).astype(np.uint8))
+    picked = montage.quantize(SKIP, method=Image.Quantize.MEDIANCUT, kmeans=2).getpalette()
+    picked = np.unique(to565(np.array(picked, np.uint16).reshape(-1, 3)[:SKIP]))
     colours, counts = np.unique(np.stack(frames), return_counts=True)
-    order = np.argsort(-counts, kind="stable")
-    colours, counts = colours[order], counts[order]
-    palette = colours[:SKIP]
-    lut = np.zeros(4096, dtype=np.uint8)
-    lut[palette] = np.arange(len(palette))
-    worst = 0.0
-    for c in colours[SKIP:]:
-        d = ((rgb_of(palette) - rgb_of(c)) ** 2).sum(axis=1)
-        k = int(d.argmin())
-        lut[c] = k
-        worst = max(worst, float(d[k]) ** 0.5)
-    return palette, lut, worst, counts[SKIP:].sum() / counts.sum()
+    off = np.abs(rgb_of(colours)[:, None] - rgb_of(picked)[None])
+    nearest = (off ** 2).sum(axis=2).argmin(axis=1)
+    used = np.bincount(nearest, counts, len(picked))
+    order = np.argsort(-used, kind="stable")
+    order = order[used[order] > 0]
+    place = np.zeros(len(picked), np.uint8)
+    place[order] = np.arange(len(order))
+    lut = np.zeros(65536, dtype=np.uint8)
+    lut[colours] = place[nearest]
+    error = off[np.arange(len(colours)), nearest].mean(axis=1)
+    return picked[order], lut, (error * counts).sum() / counts.sum()
 
 
 def flatten_backdrop(frames, levels):
     """Colours within levels (of 15) of the commonest one become it, where they touch
     it from the top or sides (figures run off the bottom): grain off the backdrop, pale
     skin inside the outlines kept."""
-    colours, counts = np.unique(np.stack(frames), return_counts=True)
+    coarse = [to444(f) for f in frames]
+    colours, counts = np.unique(np.stack(coarse), return_counts=True)
     bg = colours[counts.argmax()]
+    shades, counts = np.unique(np.concatenate([f[c == bg] for f, c in zip(frames, coarse)]), return_counts=True)
+    fill, parts = shades[counts.argmax()], lambda c: np.stack([c >> 8, c >> 4 & 15, c & 15], axis=-1).astype(np.int32)
     out = []
-    for f in frames:
-        near = np.abs(rgb_of(f) - rgb_of(bg)).max(axis=2) <= levels
+    for f, c in zip(frames, coarse):
+        near = np.abs(parts(c) - parts(bg)).max(axis=2) <= levels
         reached = np.zeros_like(near)
-        reached[0] = f[0] == bg
-        reached[:, [0, -1]] |= f[:, [0, -1]] == bg
+        reached[0] = c[0] == bg
+        reached[:, [0, -1]] |= c[:, [0, -1]] == bg
         while True:
             grown = reached.copy()
             grown[1:] |= reached[:-1]
@@ -112,7 +126,7 @@ def flatten_backdrop(frames, levels):
             if (grown == reached).all():
                 break
             reached = grown
-        out.append(np.where(reached, bg, f))
+        out.append(np.where(reached | (c == bg), fill, f))
     return out
 
 
@@ -163,10 +177,10 @@ def rect_pixels(idx, rects):
 def near_table(palette, levels):
     """near[a, b]: colour a may stand in for colour b, at most levels (of 15) off.
     The backdrop (palette[0]) trades with nothing else, so it stays clean."""
-    rgb = rgb_of(palette).astype(np.int16)
+    rgb = rgb_of(palette)
     near = np.zeros((SKIP + 1, SKIP + 1), bool)
     n = len(palette)
-    near[:n, :n] = np.abs(rgb[:, None] - rgb[None]).max(axis=2) <= levels
+    near[:n, :n] = np.abs(rgb[:, None] - rgb[None]).max(axis=2) <= levels * 17
     near[0], near[:, 0] = False, False
     near[np.arange(n), np.arange(n)] = True
     return near
@@ -233,7 +247,7 @@ def pack_gif(name, every, flatten, lossy):
     frames, durations = load_frames(os.path.join(GIF_DIR, name), every)
     if flatten:
         frames = flatten_backdrop(frames, flatten)
-    palette, lut, worst, moved = build_palette(frames)
+    palette, lut, error = build_palette(frames)
     source = [lut[f] for f in frames]
     near = near_table(palette, lossy)
     indexed, shifts, skips = [source[0]], [None], [None]    # indexed: what the panel shows
@@ -254,16 +268,16 @@ def pack_gif(name, every, flatten, lossy):
         pushed += sum(w * h for _, _, w, h in rects)
     replay_check(indexed, stored)
 
-    body = struct.pack("<2H", len(palette), len(frames)) + palette.astype("<u2").tobytes()
+    body = struct.pack("<2H", len(palette), len(frames)) + to444(palette).astype("<u2").tobytes()
     for i, (rects, z) in enumerate(stored):
         body += struct.pack("<HBB", durations[i], 1 if i == 0 else 0, len(rects))
         body += b"".join(struct.pack("<4H", *r) for r in rects)
         body += struct.pack("<I", len(z)) + z
     print(f"{name}: {len(frames)} frames, {sum(durations)} ms a loop, {len(palette)} colours, "
-          f"worst colour error {worst:.2f} of 15 (RGB444 distance, {moved * 100:.2f}% of pixels moved), "
+          f"mean colour error {error:.2f} of 255, "
           f"pack {len(body) / 1024:.1f} KB, {psram / 1024:.1f} KB inflated, "
           f"rects {100 * pushed / (len(frames) * PANEL_W * PANEL_H):.0f}% of the screen a frame")
-    return body, len(frames), psram
+    return body, len(frames), psram, palette.astype("<u2").tobytes()
 
 
 def main():
@@ -277,6 +291,7 @@ def main():
     psram = sum(p[2] for p in packed)
     data = b"GIFP" + struct.pack("<2B3HI", PACK_VERSION, len(gifs), PANEL_W, PANEL_H, total, psram)
     data += b"".join(p[0] for p in packed)
+    data += b"P565" + b"".join(p[3] for p in packed)
     assert len(data) <= PARTITION, "pack bigger than the gifs partition"
     with open(OUT, "wb") as f:
         f.write(data)

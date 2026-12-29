@@ -1,0 +1,21 @@
+[package]
+name = "faces"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+crc32fast = { version = "1", default-features = false }
+gfx = { path = "../gfx" }
+heapless = "0.9"
+libm = "0.2"
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+settings = { path = "../settings" }
+
+[dev-dependencies]
+png = "0.18"
+testwhy = { path = "../testwhy" }
+
+[lints]
+workspace = true

@@ -1,19 +1,67 @@
 # Build and flash
 
-The firmware needs ESP-IDF 5.5.6 (`firmware/idf.cmd` expects it in
-`C:\Espressif\frameworks\esp-idf-v5.5.6`) and a `firmware/main/settings.h`
-([settings.md](settings.md)). The PC helper is built and installed
-separately ([helper.md](helper.md)); the PCB build chain is in
-[hardware.md](hardware.md#building-the-pcb).
+Both firmwares need a `firmware/main/settings.h` ([settings.md](settings.md)).
+The PC helper is built and installed separately ([helper.md](helper.md)). The
+PCB build chain is in [hardware.md](hardware.md#building-the-pcb).
 
-## Firmware
+## Rust firmware
+
+```bash
+python scripts/fw_rs.py test     # the crates that need no hardware, on the PC
+python scripts/fw_rs.py lint     # clippy, warnings are errors
+python scripts/fw_rs.py build    # the board image
+python scripts/fw_rs.py flash    # build, then write it over USB
+```
+
+USB is the only way to update the board (there is no OTA). `flash` stops the
+PC stats service, restarts the board into its ROM with a 1200-baud touch on
+COM12, writes the app and starts the service again. It tries three times. It
+writes nothing but the app, so the GIF pack and the saved settings stay. After
+changing the GIFs, run `idf_flash.py` once for the pack, then
+`fw_rs.py flash` again.
+
+A changed `settings.h` rebuilds by itself.
+
+### What the Rust build needs
+
+- Rust 1.101.0 for the PC crates and the `esp` toolchain (1.100.0) for the
+  board, both through rustup.
+- `espflash` at `K:\cache\esp-tools\espflash.exe`.
+- ESP-IDF's Python with pyserial and esptool, for `flash`.
+- A clone of esp-hal at `K:\scratch\rust-board\esp-hal`, with a patch for PSRAM
+  ECC that upstream has not merged. To make it again, clone esp-hal, check out
+  commit `019c337` and run `git am` on
+  `firmware-rs/patches/0001-Support-PSRAM-ECC-on-the-ESP32-S3.patch`.
+
+## Back to the C++ firmware
+
+```bash
+python scripts/idf_flash.py --no-build
+```
+
+This writes the last C++ build. Leave `--no-build` out to build it first.
+`python scripts/fw_rs.py flash` returns to Rust.
+
+| | After a switch, either way |
+|---|---|
+| Saved settings: views, faces, brightness, night mode, home, limits | Kept |
+| GIF pack | Kept |
+| `layout.json` | Lost, upload it again with `layout_upload.py` |
+| Saved text images | Lost, the PC renders them again |
+
+The last two are in the `ffat` partition, which the two firmwares format
+differently.
+
+## C++ firmware
+
+It needs ESP-IDF 5.5.6 (`firmware/idf.cmd` expects it in
+`C:\Espressif\frameworks\esp-idf-v5.5.6`).
 
 ```bash
 firmware/idf.cmd build
 python scripts/idf_flash.py --no-build
 ```
 
-USB is the only way to update the firmware (there is no OTA).
 `idf_flash.py` stops the PC stats service (asking for elevation only when it
 is not already stopped), reboots the board into the ROM
 with a 1200-baud touch on the app's CDC port (`--port`, default COM12),
@@ -28,7 +76,7 @@ writes everything (`idf.py flash`), as does a failed MD5 check.
 It needs pyserial: run it with ESP-IDF's own Python
 (`C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe`).
 
-## Build details
+### C++ build details
 
 The build compiles only the ESP-IDF components `main` needs (`MINIMAL_BUILD`).
 `idf.cmd` caches what ESP-IDF's `export.bat` sets in
@@ -55,11 +103,12 @@ cover art, in place of the made-up one.
 The GIFs have their own 8 MB `gifs` partition. Their sources are in
 `firmware/gifs/`, and `firmware/gifs/gifs.json` lists them (`every` keeps
 every Nth frame, up to 16 GIFs and 768 frames in all; the partition is the
-real limit, about 13 KB a frame). The board plays them in random cycles:
+real limit, about 15 KB a frame). The board plays them in random cycles:
 it keeps a list of what played, so every GIF comes once a cycle, and a GIF stays
 away for at least half the GIFs when a new cycle starts. After changing either, regenerate the
-pack and flash with `idf_flash.py` (it sees the pack changed and writes the
-partition; `app-flash` would not):
+pack and flash it with `python scripts/fw_rs.py flash --gifs`. Plain `fw_rs.py flash` and
+`app-flash` do not write it. For the C++ firmware use `idf_flash.py`, which sees that the
+pack changed; both firmwares read the same pack:
 
 ```bash
 python scripts/gif_pack.py
@@ -120,7 +169,7 @@ RIFE models from FluidFrames, which only give the midpoint of two frames:
 | Script | Does |
 |---|---|
 | `python scripts/layout_upload.py FILE.json [--port COMn \| --host <name>.local]` | Checks a dashboard layout and uploads it over the console or HTTP `PUT /layout` ([layouts.md](layouts.md)) |
-| `python scripts/make_vlw.py FONT.otf SIZE NAME OUT.cpp` | Turns a font into a LovyanGFX VLW array for `firmware/main/font_*.cpp` |
+| `python scripts/make_vlw.py FONT.otf SIZE NAME OUT.cpp` | Turns a font into a LovyanGFX VLW array for `firmware/main/font_*.cpp` (the Rust firmware reads `firmware-rs/gfx/fonts/*.vlw`) |
 | `python scripts/check_pins.py` | Checks the `PIN_*` settings against `pcb/main.ato` |
 | `python scripts/settings_doc.py` | Regenerates [settings-reference.md](settings-reference.md) |
 
@@ -131,4 +180,4 @@ and [Scripts.md](../Scripts.md).
 
 CI ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) runs
 `scripts/check_pins.py` and lints the scripts with pyflakes on every push and
-pull request. The ESP-IDF firmware is not built in CI yet.
+pull request. Neither firmware is built in CI yet.

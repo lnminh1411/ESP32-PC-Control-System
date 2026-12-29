@@ -169,19 +169,39 @@ CI runs it on every push.
 python scripts/check_pins.py
 ```
 
+### fw_rs.py
+
+Builds, tests, lints and flashes the Rust firmware in `firmware-rs` (rules in
+`firmware-rs/PORTING.md`). `build` needs the `esp` Rust toolchain and leaves
+the app image next to the ELF. `flash` builds, stops the `ESP32PcStats`
+service, sends a 1200-baud touch to COM12, writes the app at 0x10000 over the
+ROM's port with ESP-IDF's Python and esptool (three tries), and starts the
+service again. The bootloader, partition table and saved settings stay as they
+are, and so does the GIF pack unless you add `--gifs` (about 95 s more). Only `flash` touches the board.
+
+```bash
+python scripts/fw_rs.py test [-- filter]
+python scripts/fw_rs.py lint
+python scripts/fw_rs.py [--bin try_io] build
+python scripts/fw_rs.py flash [--gifs]
+```
+
+Options go before or after the action. `--slot NAME` uses its own build folder, so it can run
+while another build does.
+
 ### gif_pack.py
 
 Builds `firmware/main/gifs.bin`, the GIF pack for the board's `gifs` partition, from
 the GIFs listed in `firmware/gifs/gifs.json`: frames scaled to 240x320, one
-palette of up to 256 RGB444 colours per GIF, and only each frame's dirty rects
+palette of up to 255 RGB565 colours per GIF (also stored cut to RGB444), and only each frame's dirty rects
 stored (the cheapest cover of its changed 8-row bands by at most 8 rects).
 Frames after the first are predicted from shifted 8x8 blocks of the previous
 frame (`lossy` in `gifs.json` sets the colour error allowed, `flatten` the
 backdrop flattening, `every` keeps every Nth frame), then LZ4-HC compressed.
-It replays every frame to check the decode and refuses more than 12 GIFs,
-512 frames or 6 MB. Format in `firmware/main/gif_store.h`. Needs numpy,
+It replays every frame to check the decode and refuses more than 16 GIFs,
+768 frames or 8 MB, and takes about four minutes. Format in `firmware/main/gif_store.h`. Needs numpy,
 Pillow and lz4. `idf_flash.py` writes the pack to the `gifs` partition when
-it changed.
+it changed; for the Rust firmware use `fw_rs.py flash --gifs`.
 
 ```bash
 python scripts/gif_pack.py
@@ -189,7 +209,7 @@ python scripts/gif_pack.py
 
 ### idf_flash.py
 
-Builds the firmware (`firmware/idf.cmd build`) and flashes it over the native
+Builds the C++ firmware (`firmware/idf.cmd build`) and flashes it over the native
 USB port, hands-off. It stops the `ESP32PcStats` service (it opens any
 Espressif COM port as its serial fallback; elevation is asked only when the
 service is not already stopped), sends a 1200-baud touch to the app's CDC
@@ -197,7 +217,8 @@ port so the firmware reboots into the ROM downloader, waits up to 20 s for
 the ROM's USB-Serial-JTAG port, and starts the service again at the end.
 Only the images whose MD5 on the board differs (bootloader, partition table,
 app, GIF pack, from `build/flasher_args.json`) are written; nothing changed
-means just a reset. This is the only firmware update path; there is no OTA.
+means just a reset. It is also the way back from the Rust firmware, and the
+only script that writes the GIF pack, bootloader and partition table.
 
 ```bash
 python scripts/idf_flash.py [--port COM12] [--no-build] [--full] [--idf coredump-info]

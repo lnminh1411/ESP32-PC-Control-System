@@ -11,6 +11,81 @@ and time Wi-Fi from the PC with `python scripts/wifi_speed.py` (both directions:
 down, `POST /bench` up) or
 `curl -o NUL -H "X-OTA-Pass: <OTA_PASS>" -w "%{speed_download}\n" http://<board-ip>/bench?kb=4096`.
 
+## Rust firmware against C++, 2026-12-29
+
+The firmware was rewritten in Rust (`firmware-rs`). Both firmwares ran the same tests on the same
+board within a few hours: PC on, Wi-Fi at -20 dBm, PSRAM at 40 MHz with ECC. "Documented" is the
+older value from the sections below.
+
+| | Documented | C++ | Rust |
+|---|---|---|---|
+| Internal RAM free | - | 102 KB | 138 KB |
+| Internal RAM, lowest | 49 KB | 39 KB | 81-113 KB |
+| Largest internal block | 31 KB | 31 KB | 107 KB |
+| PSRAM used after boot | - | 1491 KB | 1487 KB |
+| PSRAM used after GIFs on three panels | 1913 KB | 1956 KB | 1636 KB |
+| App image | 1784 KB | 1812 KB | 2530 KB |
+| Core 0 load, faces at 2 fps | - | 14-17% | 17-19% |
+| Core 1 load, faces at 2 fps | - | 50-52% | 30-31% |
+| Full panel frame | 32.9-37.2 ms | 33.8-41.8 ms | 25.7-25.9 ms |
+| Panel bus reached | 62-70% | 55-68% | 89-90% |
+| GIFs, one panel | 19.9 fps | 19.6 fps | 19.6 fps |
+| GIFs, two panels | 19.6 fps | 20.0 fps | 19.6 fps |
+| GIFs, three panels | 14.9 fps | 16.2 fps | 15.2 fps |
+| GIF decode, a frame | 13-15 ms | 15.1 ms | 15.2 ms |
+| Music ring, a push | 5.4 ms | - | 5.3 ms |
+| Draw: PC / Media / AI usage | 18.4 / 14.8 / 25.1 ms | - | 18.4 / 17.2 / 21.0 ms |
+| Wi-Fi, board to PC | 6.7-7.1 Mbit/s | 5.4 Mbit/s | 8.2 Mbit/s |
+| Wi-Fi, PC to board | - | 6.2 Mbit/s | 10.4 Mbit/s |
+| USB serial, board to PC, same reader | - | 0.20-0.22 MB/s | 0.24-0.26 MB/s |
+| PSRAM copy / write / read | 15 / 23 / 41 MB/s | 15 / 23 / 40 MB/s | 15 / 23 / 39 MB/s |
+| PSRAM random read | 1410-1420 ns | 1424 ns | 1381 ns |
+| Flash raw / mapped read | 11.4 / 30.9 MB/s | 11.4 / 31.0 MB/s | 9.9 / 30.1 MB/s |
+| SRAM copy / write / read | 377 / 738 / 119 MB/s | 377 / 721 / 119 MB/s | 377 / 132 / 91 MB/s |
+| Integer / float multiply-add | 79 / 79 M/s | 80 / 80 M/s | 30 / 49 M/s |
+
+- **GIF rates depend on the GIF.** The board picks it at random, and frames differ in size by a
+  factor of two. The values are averages of four to six runs. On three panels both firmwares fill
+  82-84% of the panel bus.
+- **The CPU and SRAM loops are slower in Rust** because its compiler does not use the ESP32-S3's
+  zero-overhead loop instruction. The tests are tight loops, so they show it most.
+- **The Wi-Fi rows** are medians of nine runs, and vary by a third from run to run.
+- **Not repeated:** the GIF pack size, FAT and NVS did not change.
+
+**GIF colours, 2026-12-29:** a GIF alone on its panel now goes out in RGB565, two or more stay in
+RGB444. The mean colour error against the scaled pictures fell by about 40% for a single GIF.
+
+| GIFs on | Colours | Frame rate, two runs | Panel bus |
+|---|---|---|---|
+| One panel | RGB565 | 20.0, 20.0 fps | 40-43% |
+| Two panels | RGB444 | 19.9, 20.0 fps | 71-76% |
+| Three panels | RGB444 | 13.7, 19.0 fps | 79-81% |
+
+The spread on three panels comes from the GIFs picked. On one GIF, a second one starting cut the
+frame from 90 to 67 KB, the ratio of the two modes. Sending only larger colour changes would save
+about 5% of the data (simulated), so three panels stay as they were.
+
+Three panels could gain a little more: the bus is idle while the last piece of a frame ends and the
+next panel's first piece is packed. Closing that gap should reach about 90% of the bus and 1-2 fps
+(estimated, not built). Core 1 is then the next limit, at 84-85% now.
+
+What made the difference, each measured on the board:
+
+| Change | Before | After |
+|---|---|---|
+| Data cache lines 32 to 64 bytes | 21 ms a face | 17 ms a face |
+| GIF decoder: short copies inline, unrolled loops, no write-back into the scratch buffer | 15.3 ms a frame | 11.8 ms a frame (all 472 frames, nothing else running) |
+| One GIF scratch buffer for all panels | 79 KB a panel | 79 KB in total |
+| Rules every 20 ms and screens every 8 ms instead of every pass | core 1 39% | core 1 30% |
+| "What is on the glass" stored as RGB444 | 461 KB | 346 KB |
+| Root certificates read from flash | 232 KB of PSRAM | 115 KB |
+| 44 KB of unused core 0 stack given to the heap | 92 KB free | 138 KB free |
+| Web server send buffer 4 to 8 KB | 4.1 Mbit/s | 8.2 Mbit/s |
+
+Tried and left out, because they gave nothing: whole-program optimization (it also crashed at
+start), four pixels at a time in the GIF merge, merging in 8-row strips, comparing two pixels at a
+time in the change check.
+
 ## Usage
 
 From `bench usage` (part of `bench all`), PC on, 472-frame GIF pack decoded as
@@ -23,7 +98,7 @@ holds 153 KB of PSRAM (its frame and its decoded rects).
 | PSRAM (7680 KB) | 1913 KB (25%) | lowest free ever 4705 KB, largest free block 5760 KB |
 | Flash (16 MB) | fully partitioned | one 6.9 MB app slot (no OTA), GIF pack 8 MB, FAT 1 MB, NVS 20 KB, core dump 64 KB |
 | App image | 1784 KB of 7040 KB (25%) | |
-| GIF pack | 6040 KB of 8192 KB (74%) | its own `gifs` partition: 12 GIFs, 472 frames |
+| GIF pack | 7021 KB of 8192 KB (86%) | its own `gifs` partition: 12 GIFs, 472 frames |
 | FAT /ffat | 4 KB of 972 KB (0%) | layout.json, saved text images |
 | NVS | 237 of 630 entries | 13 namespaces |
 

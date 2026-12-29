@@ -19,6 +19,7 @@
 //     LZ4 block (no size stored): key frame w*h indices, else the indices of
 //     its rects, rect by rect, row-major, then (dy, dx) as i8 for every block,
 //     row-major, each landing wholly on the frame
+//   then "P565" and every GIF's nColors x u16 RGB565: only the Rust firmware reads it
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

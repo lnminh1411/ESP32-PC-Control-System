@@ -1,11 +1,15 @@
 # Console commands
 
-One per line on the USB CDC console or the CH343 UART (`help` lists them):
+One per line on the USB CDC console or the CH343 UART (`help` lists them). They
+are the same in both firmwares except where the table says so.
 
 | Command | Does |
 |---|---|
-| `status`, `perf`, `pcstats [text]` | Board state; per-core CPU and bus load (run twice); stats received from the PC |
-| `wifi [scan \| tx <2-20>]` | No argument: the link (AP channel, signal, PHY, TX power cap, IP). `scan`: the networks the board hears (channel, signal, security) and its allowed channels, then rejoins; a failed join logs its reason. `tx`: TX power cap in dBm until restart (boot value `NET_WIFI_TX_DBM`). The board scans every channel and joins the strongest AP of the SSID |
+| `status` | PC state, bus load, backlights, door and LED; each panel's view, fps and KB/s; uptime and last reset, with the backtrace after a crash or hang; Wi-Fi and Discord; stats count; WoL MAC and USB state |
+| `perf` | Load of each core, bus load, fps, GIF decode and drawing time, free internal RAM. Run it twice: it reports the time between the two calls, and stops measuring after 60 s without one |
+| `pcstats [text]` | Stats received from the PC |
+| `discord` | Connect to Discord again now. Also starts the bot again after Discord refused the token or the intents (Rust only) |
+| `wifi [scan \| tx <2-20>]` | No argument: the link (network, channel, signal, IP). `scan`: up to 30 networks the board hears (channel, signal, security), then rejoins; a failed join logs its reason. `tx`: TX power cap in dBm until restart (boot value `NET_WIFI_TX_DBM`). The board scans every channel and joins the strongest AP of the SSID |
 | `view <1\|2\|3> <pc\|media\|ai\|gif\|dash\|status\|stats\|metrics>` | What a panel shows (saved) |
 | `face <1\|2\|3> <auto\|pc\|gif\|restart\|update\|media\|weather\|ai\|localai\|clock>` | Pin one face on a panel (saved: it stays across restarts until `auto`) |
 | `shot <1\|2\|3>` | Screenshot of a panel, streamed as base64 on the CDC port |
@@ -25,4 +29,5 @@ One per line on the USB CDC console or the CH343 UART (`help` lists them):
 | `vis [on\|off\|stats\|reset]` | Music border around the cover ([screens.md](screens.md)): on/off (saved, default on); `stats` (or no argument) = level stream counters (frames, rate, lost by seq, gap avg/max, >50 / >100 ms) and ring push counters (frames, push avg/max ms, gap max, >40 ms); `reset` clears them |
 | `layout <show\|reload\|default\|begin\|data <b64>\|end>` | Dashboard layouts |
 | `weather <show\|refresh\|demo [rain\|typhoon]\|clear\|storms\|home <lat>,<lon> [name]\|test-alert\|owm-check\|end-reset>` | Weather: state, refetch, 5-min demo, home place, a test alert, an OpenWeather merge test, reset the rain-end accuracy stats |
-| `bench [all\|usage\|cpu\|mem\|flash\|spi\|usb <KB>\|psram [MB]]`, `socks` | Debug: memory map and task stacks, speed tests, PSRAM stress; open sockets |
+| `bench [all\|usage\|cpu\|mem\|flash\|spi\|faces\|usb <KB>\|psram [MB]]` | Memory use and stacks, speed tests, PSRAM stress. `faces` (Rust only) times the drawing of six faces, the median of 15 draws each. `all` leaves out `usb` and `psram` |
+| `socks` | Free internal RAM and PSRAM. The Rust firmware keeps no socket list; the C++ firmware lists the open sockets |

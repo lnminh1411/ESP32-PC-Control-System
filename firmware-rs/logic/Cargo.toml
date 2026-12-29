@@ -1,0 +1,17 @@
+[package]
+name = "logic"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+libm = "0.2"
+minipng = "1"
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+settings = { path = "../settings" }
+
+[dev-dependencies]
+testwhy = { path = "../testwhy" }
+
+[lints]
+workspace = true

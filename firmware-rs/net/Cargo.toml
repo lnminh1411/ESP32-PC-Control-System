@@ -1,0 +1,19 @@
+[package]
+name = "net"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+crypto_secretbox = { version = "0.1.1", default-features = false, features = ["alloc", "salsa20"] }
+libm = "0.2"
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+sha1 = { version = "0.10", default-features = false }
+settings = { path = "../settings" }
+
+[dev-dependencies]
+testwhy = { path = "../testwhy" }
+
+[lints]
+workspace = true

@@ -1,0 +1,23 @@
+[package]
+name = "link"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+embassy-usb = { version = "0.7.0", default-features = false, features = ["device"] }
+heapless = "0.9"
+hmac = { version = "0.12", default-features = false }
+libm = "0.2"
+sha2 = { version = "0.10", default-features = false }
+settings = { path = "../settings" }
+
+[dev-dependencies]
+critical-section = { version = "1", features = ["std"] }
+embassy-futures = "0.1"
+embassy-usb-driver = "0.3"
+testwhy = { path = "../testwhy" }
+
+[lints]
+workspace = true
