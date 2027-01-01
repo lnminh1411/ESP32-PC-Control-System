@@ -22,15 +22,19 @@ struct Desk {
     empty: bool,
     runs: &'static str,
     fresh: bool,
+    /// program and title in front, busy program
+    front: (&'static str, &'static str),
+    heavy: &'static str,
 }
 
-const LEFT_ALONE: Desk = Desk { now: 1000, idle_s: 7200.0, playing: 0.0, shared: 0.0, empty: true, runs: "", fresh: true };
+const LEFT_ALONE: Desk = Desk { now: 1000, idle_s: 7200.0, playing: 0.0, shared: 0.0, empty: true, runs: "", fresh: true, front: ("code.exe", "main.rs - Editor"), heavy: "" };
 
 impl Stats for Desk {
     fn num(&self, key: &str) -> f64 {
         match key {
             "idle.ok" | "media.ok" => 1.0,
             "pc.idle_s" => self.idle_s,
+            "pc.heavy" => f64::from(u8::from(!self.heavy.is_empty())),
             "media.playing" => self.playing,
             "media.share" => self.shared,
             "media.len_s" => 200.0,
@@ -43,7 +47,9 @@ impl Stats for Desk {
         match key {
             "media.title" => "Hidden Song",
             "media.list" => "Late | Night",
-            "pc.win" => "main.rs - Editor",
+            "pc.win" => self.front.1,
+            "pc.fg_exe" => self.front.0,
+            "pc.heavy_by" => self.heavy,
             _ => "",
         }
     }
@@ -251,4 +257,41 @@ fn small_talk_keeps_its_distance() {
     assert!(live(&mut ai, &mut desk, 14 * 60, &wants("none"), true).1.len() <= 1, "a routine look may still speak once");
     let said = live(&mut ai, &mut desk, 2 * 3600, &json!({"lines": [], "say": "", "deed": "none", "deed_mode": "none"}), true).2;
     assert!(said.matches(r#"\"ask\":[\"event\""#).count() == 0, "a song must not ask by itself");
+}
+
+#[test]
+fn a_busy_program_comes_with_its_window_title() {
+    let _why = testwhy::why!("2027-01-01: Claude said \"javaw let go\" while Minecraft was still open; it got only the .exe name and \"finished\" for a mere drop in CPU load");
+    let mut ai = Assistant::load("key", "");
+    let mut desk = Desk { idle_s: 5.0, front: ("javaw.exe", "Minecraft 1.21.1"), heavy: "javaw.exe 5.3", ..LEFT_ALONE };
+    live(&mut ai, &mut desk, 11 * 60, &wants("none"), true);
+    desk.front = ("brave.exe", ""); // private: no title
+    desk.runs = "brave.exe 2.0 busy";
+    desk.heavy = "";
+    let asked = live(&mut ai, &mut desk, 5 * 60, &wants("none"), true).2;
+    assert!(asked.contains("Minecraft 1.21.1") && asked.contains("used a lot of CPU for"), "{asked}");
+    assert!(asked.contains("javaw.exe (last window") && !asked.contains("job finished"), "{asked}");
+    assert!(asked.contains("brave.exe 2.0 busy"), "a window without a title adds nothing");
+}
+
+#[test]
+fn bad_texts_never_reach_claude() {
+    let _why = testwhy::why!("verified 2027-01-01: titles, songs and notes pass the content guard first; one bad title must not hide the good ones beside it");
+    let list: Vec<&str> = include_str!("../src/guard_terms.txt").lines().collect();
+    assert!(list.windows(2).all(|w| w[0] < w[1]), "the list is searched by halves: byte order, no doubles");
+    let guard = net::guard::Guard::default();
+    for bad in ["Some HENTAI site", "JHenTai", "myp0rnsite", "h3nt@i - Brave", "a blow-job", "rule 34", "Rule34 | x", "b00bs", "sexy schoolgirl", "a sexy 15 yo", "【18禁】 x"] {
+        assert!(guard.is_unfit(bad), "{bad}");
+    }
+    for good in ["Killer Queen", "Highway to Hell", "Essex weather", "Minecraft 1.21.1", "RAM 717 MB, 55 C", "pawn.rs - Editor", "children of men", "Sussex 4455", "Phúc Lộc Thọ"] {
+        assert!(!guard.is_unfit(good), "{good}");
+    }
+    let mut ai = Assistant::load("key", "");
+    ai.load_files("", "", "## Facts\n- Likes hentai.\n- Sleeps late.\n".into());
+    let mut desk = Desk { idle_s: 5.0, front: ("x.exe", "porn - Player"), ..LEFT_ALONE };
+    live(&mut ai, &mut desk, 60, &wants("none"), true);
+    desk.front.1 = "main.rs - Editor";
+    let asked = live(&mut ai, &mut desk, 20 * 60, &wants("none"), true).2;
+    assert!(asked.contains("main.rs - Editor") && asked.contains("(hidden)") && asked.contains("Sleeps late"), "{asked}");
+    assert!(!asked.contains("porn") && !asked.contains("hentai"), "{asked}");
 }

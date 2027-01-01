@@ -8,6 +8,7 @@ use crate::{
     clock::Local,
     diary::{Songs, Windows},
     freeze::{Finding, Freeze, Link},
+    guard::Guard,
     http::{Reply, Request},
     notebook::Notebook,
     panel::{Pc, World},
@@ -40,6 +41,8 @@ const SIT_MS: u64 = 3 * 3_600_000;
 const AI_JOB_MS: u64 = 3 * MINUTE_MS;
 const HEAVY_JOB_MS: u64 = 10 * MINUTE_MS;
 const JOB_OVER_MS: u64 = 20_000;
+const TITLED_PROGRAMS: usize = 24;
+const TITLE_STABLE_MS: u64 = 3000;
 const WARN_HOLD_MS: u64 = MINUTE_MS;
 const WARN_GAP_MS: u64 = 30 * MINUTE_MS;
 /// Small talk keeps this distance from the last message, and from a restart of the board.
@@ -239,6 +242,10 @@ struct Seen {
     heavy_ms: Option<u64>,
     heavy_last: u64,
     heavy_by: String,
+    front: (String, String),
+    front_since_ms: u64,
+    /// Program in front and its last window title, newest last: "javaw.exe" alone says nothing.
+    titles: Vec<(String, String)>,
     warn: String,
     warn_ms: u64,
     warn_told_ms: Option<u64>,
@@ -266,6 +273,9 @@ pub struct Assistant {
     key: &'static str,
     meter: Meter,
     freeze: Freeze,
+    guard: Guard,
+    /// Texts the guard kept out of the last question.
+    hidden: usize,
     kept: Kept,
     habits: [Habit; DEEDS.len()],
     days: VecDeque<Day>,
@@ -687,11 +697,43 @@ impl Assistant {
         length > 30.0 && at < 10.0 && before > length / 2.0
     }
 
+    fn watch_titles(&mut self, world: &World) {
+        let now = world.now_ms;
+        let front = (world.stats.text("pc.fg_exe"), world.stats.text("pc.win"));
+        if front != (self.seen.front.0.as_str(), self.seen.front.1.as_str()) {
+            self.seen.front = (front.0.into(), front.1.into());
+            self.seen.front_since_ms = now;
+        } else if !front.0.is_empty() && !front.1.is_empty() && now - self.seen.front_since_ms >= TITLE_STABLE_MS {
+            let titles = &mut self.seen.titles;
+            if titles.last().is_some_and(|(exe, title)| (exe.as_str(), title.as_str()) == front) {
+                return;
+            }
+            titles.retain(|(exe, _)| exe != front.0);
+            if titles.len() >= TITLED_PROGRAMS {
+                titles.remove(0);
+            }
+            titles.push((front.0.into(), clip(front.1, 60).into()));
+        }
+    }
+
+    /// The text with the last window title after every program that had one.
+    fn with_titles(&self, text: &str) -> String {
+        let words = text.split(' ').map(|word| {
+            let exe = word.trim_end_matches([',', ';', ':', ')']);
+            match self.seen.titles.iter().find(|(known, _)| known.eq_ignore_ascii_case(exe)) {
+                Some((_, title)) => format!("{exe} (last window \"{title}\"){}", &word[exe.len()..]),
+                None => word.into(),
+            }
+        });
+        words.collect::<Vec<String>>().join(" ")
+    }
+
     fn watch_window(&mut self, world: &World) {
         let Some(unix) = world.unix_ms.map(|ms| ms / 1000) else { return };
         let passed = (world.now_ms - self.front_ms).min(5000) / 1000;
         self.front_ms = world.now_ms;
         let used = idle_s(world).is_some_and(|s| s < IN_USE_S);
+        self.watch_titles(world);
         self.windows.front(world.stats.text("pc.win"), if used { passed as u32 } else { 0 }, unix, &hhmm(world.local));
         self.diary_changed[1] |= used;
     }
@@ -702,7 +744,12 @@ impl Assistant {
 
     pub fn diary(&self, songs: bool, world: &World) -> Vec<String> {
         let (Some(unix), Some(local)) = (world.unix_ms.map(|ms| ms / 1000), world.local) else { return Vec::from(["the time is not known yet".into()]) };
-        if songs { self.songs.recent(40, unix) } else { self.windows.lines(unix, &local) }
+        if songs {
+            return self.songs.recent(40, unix);
+        }
+        let mut lines = self.windows.lines(unix, &local);
+        lines.extend(self.seen.titles.iter().map(|(exe, title)| format!("{exe}: {title}")));
+        lines
     }
 
     pub fn notes(&self) -> &str {
@@ -733,12 +780,12 @@ impl Assistant {
     }
 
     /// The persona, then the notes cut at fixed places, so that a new line at the end leaves the pieces before it cached.
-    fn system(&self) -> Vec<&str> {
+    fn system(notes: &str) -> Vec<&str> {
         let mut parts = Vec::from([PERSONA]);
         if !settings::DISCORD_CHECKINS_TOKEN.is_empty() {
             parts.push(AS_NYAIKA);
         }
-        let mut rest = self.notebook.text();
+        let mut rest = notes;
         while !rest.is_empty() {
             let (piece, left) = rest.split_at(clip(rest, NOTES_PIECE).len());
             parts.push(piece);
@@ -765,7 +812,12 @@ impl Assistant {
         } else if let Some(from) = self.seen.heavy_ms.take_if(|_| now - self.seen.heavy_last >= JOB_OVER_MS)
             && self.seen.heavy_last - from >= HEAVY_JOB_MS
         {
-            let text = format!("A heavy job finished after {} min: {}", (self.seen.heavy_last - from) / MINUTE_MS, self.seen.heavy_by);
+            let by = self.seen.heavy_by.split(' ').next().unwrap_or_default();
+            let text = format!(
+                "{} used a lot of CPU for {} min and has calmed down. This is about CPU only: it may still be open and keep its RAM",
+                self.with_titles(by),
+                (self.seen.heavy_last - from) / MINUTE_MS
+            );
             self.happened(text, String::new(), Weight::Must, world);
         }
     }
@@ -802,7 +854,7 @@ impl Assistant {
         if !at.is_empty() && !fault.is_empty() && at != self.kept.fault_at {
             self.kept.fault_at = at.into();
             self.dirty = true;
-            self.crashed("New entry in the Windows crash log".into(), &[format!("{at} | {fault}")], world);
+            self.crashed("New entry in the Windows crash log".into(), &[format!("{at} | {}", self.with_titles(fault))], world);
         }
     }
 
@@ -1115,7 +1167,7 @@ impl Assistant {
         }
         state["windows_update_waits"] = at_least_one(s, "pc.update").into();
         state["ai_job_running"] = a.ai_busy.into();
-        state["blocks_sleep"] = a.blocks_sleep.into();
+        state["blocks_sleep"] = self.with_titles(a.blocks_sleep).into();
         state["over_limit"] = a.warnings.into();
         state["media_playing"] = is_playing(world).into();
         if let Some(song) = Self::song(world) {
@@ -1215,7 +1267,13 @@ impl Assistant {
         let effort = if chat || event { "medium" } else { "low" };
         self.meter.sent(now);
         self.asking = Some(Asking { posts: posts.iter().map(|p| p.0).collect(), events, chat });
-        Some(claude::request(self.key, effort, &self.system(), &schema(), &input))
+        let (notes, bad_lines) = self.guard.lines(self.notebook.text());
+        // a post that was hidden keeps its own title
+        if let Some(posts) = input["posts"].as_array_mut() {
+            posts.retain_mut(|post| self.guard.filter(post) == 0);
+        }
+        self.hidden = bad_lines + self.guard.filter(&mut input);
+        Some(claude::request(self.key, effort, &Self::system(&notes), &schema(), &input))
     }
 
     /// Claude's answer. Returns a headline for each post it was asked about; an empty one means keep the original.
@@ -1345,7 +1403,7 @@ impl Assistant {
         Vec::from([
             format!("claude: {state} | {} | {} requests this hour, ${:.4} today", claude::MODEL, self.meter.calls_this_hour(now), self.meter.spent_nano as f64 / 1e9),
             format!("  next look in {} min, next check-in in {} min | PC {}", left(self.look_ms), left(self.chat_ms), if self.verdict.is_empty() { "not judged yet" } else { &self.verdict }),
-            format!("  notes: {} bytes", self.notes().len()),
+            format!("  notes: {} bytes | content guard: {} texts kept out of the last question", self.notes().len(), self.hidden),
             format!("  on its own: {} | would have: sleep {}, hibernate {}, reset {}", auto.join(" "), self.kept.would[0], self.kept.would[1], self.kept.would[2]),
         ])
     }

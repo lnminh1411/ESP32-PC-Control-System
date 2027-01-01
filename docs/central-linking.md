@@ -202,6 +202,7 @@ Timeouts: `HOST_HWCTL_TIMEOUT_MS` (2000 ms) for `!hw`, `!power`, `power caps`, `
 | Deed or reading the assistant uses (`lock`, sleep, screenshot; `pc.*`, `media.*`, `idle.*`) | A `net/assistant.rs`; stat keys from B via `state.txt` |
 | Graphics card, project added or removed | assistant notes on board (`claude note pc/system ...`), `PC_GPU1_LABEL`, `PC_GPU2_LABEL` |
 | NyAIka bot token (C) | board `DISCORD_CHECKINS_TOKEN`: posts assistant messages as that bot |
+| Word list ContentGuard (C) `terms-base.txt`, `custom-terms.txt` | A `firmware-rs/net/src/guard_terms.txt`: own copy, sorted, lower case, mild words out; reflash |
 | Board bot token, channel ids | E keeps own copy: `config.toml` `token`, `owner_id`, `guild_id`, `ch_claude`, `ch_agy`; update both, restart AgentBridge |
 
 ## Discord Agent Bridge links

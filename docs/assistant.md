@@ -141,10 +141,37 @@ Two more files in the flash, saved every 15 min and when the PC goes off:
 - `windows.txt`: how long each window title was in front, by the hour, for
   24 hours. Older hours are deleted. `claude windows` prints them.
 
+The board also remembers the last title of each program that was in front, up to
+24 of them, until it restarts. Claude then reads `javaw.exe (last window
+"Minecraft ...")` instead of only `javaw.exe` when a program is busy, keeps the PC
+awake or crashes. A program that was never in front stays a bare name.
+`claude windows` lists these pairs last.
+
 The playlist name comes from Spotify only. Titles of private browser windows,
 password managers, and browsers the helper can't check are never sent to the
 board ([helper.md](helper.md)). These console answers stay out of the log and
 Discord.
+
+## Content guard
+
+Everything that goes to Claude passes a filter on the board first: window titles,
+songs and playlists, notes, events, post texts and Claude's own history. A text with
+adult content or a slur is replaced by `(hidden)`. A bad line in the notes is left
+out, and a post that matches keeps its original title. Good titles beside a bad
+one still go through.
+
+- The words are in `firmware-rs/net/src/guard_terms.txt`, taken from ContentGuard in
+  [local-llm-stack](https://github.com/lnminh1411/local-llm-stack). To add one, put
+  it in lower case on its own line, keep the list sorted, and build and flash the
+  board again. The two lists are separate copies.
+- Upper and lower case don't matter, and `h3nt@i` counts like `hentai`. Words that
+  contain "hentai" or "porn" always match.
+- Mild words such as "damn", "kill" and "hell" pass, or many song titles would
+  disappear.
+- It only knows words. A title without any of them gets through.
+- `claude` on the console shows how many texts it kept out of the last question.
+- It changes only what is sent. `songs.txt` and `windows.txt` on the board still hold
+  the full titles.
 
 ## Cost
 
@@ -169,4 +196,4 @@ The `ASSIST_*` and `FREEZE_*` keys are in
 
 The code is in `firmware-rs/net/src/`: `assistant.rs` (rules), `claude.rs`
 (request and spending), `freeze.rs`, `notebook.rs` (notes), `diary.rs`
-(songs and windows) and `persona.txt` (the instructions).
+(songs and windows) and `persona.txt` (the instructions), and `guard.rs` (the content guard).

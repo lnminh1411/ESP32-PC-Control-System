@@ -11,6 +11,7 @@ pub mod clock;
 pub mod diary;
 pub mod freeze;
 pub mod gateway;
+pub mod guard;
 pub mod http;
 pub mod join;
 pub mod mqtt;
