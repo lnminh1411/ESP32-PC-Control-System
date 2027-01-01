@@ -32,11 +32,11 @@ Breaking BOOT/EN out to a header and a GPIO-controlled load switch on the
 module's power were both considered and declined. Recovery is two-tier:
 
 1. **Ordinary firmware problems (the common case):** reflash or soft-reset
-   over the module's USB link from the PC. No physical access needed. If the
-   Rust firmware is the problem, `python scripts/idf_flash.py --no-build` puts
-   the C++ firmware back
-   ([build-and-flash.md](build-and-flash.md#back-to-the-c-firmware)). A board
-   that already sits in the ROM downloader takes the same command.
+   over the module's USB link from the PC. No physical access needed. If a new
+   build is the problem, check out the last good commit and run
+   `python scripts/fw_rs.py flash`
+   ([build-and-flash.md](build-and-flash.md)). A board that already sits in the
+   ROM downloader takes the same command.
 2. **Stuck in the bootloader (rare):** shut the PC down, switch the PSU off
    at its rear switch, wait, switch it back on. That is a true power-on
    reset for the ESP32, and with the BIOS set to "Always Power On after AC

@@ -8,7 +8,7 @@
 # a 1x6 keyfob connector and an isolated motherboard-RST pair.
 #
 # This file is the source of truth for the netlist. The firmware pin map
-# (firmware/carrier_main/config.h) is checked against it by
+# (the PIN_* settings in firmware-rs/settings) is checked against it by
 # scripts/check_pins.py.
 #
 # Pin mapping:

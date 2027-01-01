@@ -1,8 +1,7 @@
 # PC power-state detection over USB
 
-The ESP32-S3's native USB-OTG peripheral, run by TinyUSB (esp_tinyusb),
-reports the host bus state as TinyUSB events (`usb.cpp`, handled in
-`pc_state.cpp`). Confirmed on the bench (2026-09-30, then under Arduino) and
+The ESP32-S3's native USB-OTG peripheral, reports the host bus state as USB events (`firmware-rs/board/src/usb.rs`,
+handled in `firmware-rs/link/src/pc_state.rs`). Confirmed on the bench (2026-09-30, then under Arduino) and
 on the assembled board:
 
 | Event | Link state | Meaning |
@@ -38,7 +37,7 @@ noise, not to shutdown or sleep.
 
 ## Implementation
 
-[`firmware/main/pc_state.cpp`](../firmware/main/pc_state.cpp).
+[`firmware-rs/link/src/pc_state.rs`](../firmware-rs/link/src/pc_state.rs).
 The `status` command shows the state and `(guard)` while the guard runs;
 the status view shows a countdown.
 

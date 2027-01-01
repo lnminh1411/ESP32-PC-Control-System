@@ -120,7 +120,7 @@ user-session agent opens the camera for 1-2 s, runs YOLO11n on the NPU, and
 answers in about 3.5 s. The frame stays in its memory and is zeroed after
 inference. The board sets the pace with `!pres <seconds>`, the helper runs the
 checks one at a time and reports `pc.present` ("<n> <yes|no|unknown> <why>
-<conf %> <zone>"), and `presence.cpp` holds the rules. A check can answer `unknown`:
+<conf %> <zone>"), and `firmware-rs/logic/src/presence.rs` holds the rules. A check can answer `unknown`:
 `dark` (luma under 10, nobody seen), `camera` (in use, unplugged, privacy off),
 `agent` (nobody signed in), `pipe` (PcHwCtl down). Unknown never triggers
 anything, and never counts as nobody. The PC Control tab shows the last answer

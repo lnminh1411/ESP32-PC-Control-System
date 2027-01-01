@@ -15,8 +15,8 @@ import serial
 
 def find_ota_pass(repo_root):
     candidates = [   # settings.h; secrets.h is its old name
-        os.path.join(repo_root, "firmware", "main", "settings.h"),
-        os.path.join(repo_root, "firmware", "main", "secrets.h"),
+        os.path.join(repo_root, "firmware-rs", "settings", "settings.h"),
+        os.path.join(repo_root, "firmware-rs", "settings", "secrets.h"),
     ]
     for path in candidates:
         if os.path.isfile(path):

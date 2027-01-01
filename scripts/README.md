@@ -8,7 +8,7 @@ Two kinds of script live here:
 - **Plain-Python scripts** (`check_pins.py`, `gif_pack.py`,
   `make_fit_models.py`, `render_board.py`, `export_gerbers.py`, and the
   firmware tools under [Other tools](#other-tools)) run under the system
-  Python. `idf_flash.py` runs under ESP-IDF's Python (it needs pyserial).
+  Python. `fw_rs.py flash` needs ESP-IDF's Python (pyserial, esptool) and starts it itself.
 
 Every script finds the board relative to its own location, so running the
 chain from a git worktree only touches that worktree's board.
@@ -177,13 +177,13 @@ the app image next to the ELF. `flash` builds, stops the `ESP32PcStats`
 service, sends a 1200-baud touch to COM12, writes the app at 0x10000 over the
 ROM's port with ESP-IDF's Python and esptool (three tries), and starts the
 service again. The bootloader, partition table and saved settings stay as they
-are, and so does the GIF pack unless you add `--gifs` (about 95 s more). Only `flash` touches the board.
+are, and so does the GIF pack unless you add `--gifs` (about 95 s more). `--full` is for a new board: it also writes the bootloader, the partition table and the GIF pack. Only `flash` touches the board.
 
 ```bash
 python scripts/fw_rs.py test [-- filter]
 python scripts/fw_rs.py lint
 python scripts/fw_rs.py [--bin try_io] build
-python scripts/fw_rs.py flash [--gifs]
+python scripts/fw_rs.py flash [--gifs | --full]
 ```
 
 Options go before or after the action. `--slot NAME` uses its own build folder, so it can run
@@ -191,41 +191,20 @@ while another build does.
 
 ### gif_pack.py
 
-Builds `firmware/main/gifs.bin`, the GIF pack for the board's `gifs` partition, from
-the GIFs listed in `firmware/gifs/gifs.json`: frames scaled to 240x320, one
+Builds `firmware-rs/gifs/gifs.bin`, the GIF pack for the board's `gifs` partition, from
+the GIFs listed in `firmware-rs/gifs/gifs.json`: frames scaled to 240x320, one
 palette of up to 255 RGB565 colours per GIF (also stored cut to RGB444), and only each frame's dirty rects
 stored (the cheapest cover of its changed 8-row bands by at most 8 rects).
 Frames after the first are predicted from shifted 8x8 blocks of the previous
 frame (`lossy` in `gifs.json` sets the colour error allowed, `flatten` the
 backdrop flattening, `every` keeps every Nth frame), then LZ4-HC compressed.
 It replays every frame to check the decode and refuses more than 16 GIFs,
-768 frames or 8 MB, and takes about four minutes. Format in `firmware/main/gif_store.h`. Needs numpy,
-Pillow and lz4. `idf_flash.py` writes the pack to the `gifs` partition when
-it changed; for the Rust firmware use `fw_rs.py flash --gifs`.
+768 frames or 8 MB, and takes about four minutes. The format is described at the top of the script. Needs numpy,
+Pillow and lz4. `fw_rs.py flash --gifs` writes the pack to the board.
 
 ```bash
 python scripts/gif_pack.py
 ```
-
-### idf_flash.py
-
-Builds the C++ firmware (`firmware/idf.cmd build`) and flashes it over the native
-USB port, hands-off. It stops the `ESP32PcStats` service (it opens any
-Espressif COM port as its serial fallback; elevation is asked only when the
-service is not already stopped), sends a 1200-baud touch to the app's CDC
-port so the firmware reboots into the ROM downloader, waits up to 20 s for
-the ROM's USB-Serial-JTAG port, and starts the service again at the end.
-Only the images whose MD5 on the board differs (bootloader, partition table,
-app, GIF pack, from `build/flasher_args.json`) are written; nothing changed
-means just a reset. It is also the way back from the Rust firmware, and the
-only script that writes the GIF pack, bootloader and partition table.
-
-```bash
-python scripts/idf_flash.py [--port COM12] [--no-build] [--full] [--idf coredump-info]
-```
-
-`--full` writes everything (`idf.py flash`); `--idf <action>` runs that
-`idf.py` action on the ROM port instead of flashing.
 
 ### layout_upload.py
 
@@ -247,13 +226,13 @@ python scripts/wifi_speed.py [--host 192.168.1.7] [--kb 2048] [--runs 3]
 
 ### make_vlw.py
 
-Converts a TTF/OTF font to a LovyanGFX smooth (anti-aliased) VLW font and
-writes it as a C++ byte array (`font_*.cpp`). Default charset: printable
+Converts a TTF/OTF font to a smooth (anti-aliased) VLW font
+(`firmware-rs/gfx/fonts/*.vlw`). Default charset: printable
 ASCII plus the degree and micro signs; `--extra` / `--chars` add or pick
 glyphs (Basic Multilingual Plane only).
 
 ```bash
-python scripts/make_vlw.py FONT.otf SIZE NAME OUT.cpp [--extra U+00B0,U+F2C9] [--chars "0123456789:"]
+python scripts/make_vlw.py FONT.otf SIZE OUT.vlw [--extra U+00B0,U+F2C9] [--chars "0123456789:"]
 ```
 
 ### panel_shot.py
@@ -278,7 +257,7 @@ it stops the helper service, feeds the board made-up stats (the same
 ### settings_doc.py
 
 Regenerates [docs/settings-reference.md](../docs/settings-reference.md)
-from `firmware/main/settings_or_example.h` only (never `settings.h`),
+from `firmware-rs/settings/settings_or_example.h` only (never `settings.h`),
 skipping its secrets section. Run it after adding or changing a setting.
 
 ```bash

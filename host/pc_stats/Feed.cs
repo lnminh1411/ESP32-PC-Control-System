@@ -135,7 +135,7 @@ partial class PcStats {
     }
     if (title.Trim().Length == 0 || body.Trim().Length == 0) { Log("push: empty title or content, dropped"); return; }
     if (boardLines.Count >= BoardLinesMax) { Log("push: " + BoardLinesMax + " waiting for the board, dropped \"" + TruncateUtf8(LineSafe(title), 60) + "\""); return; }
-    // the board's limits: title 95 bytes, content 479 (pushover.cpp PushMsg)
+    // the board's limits: title 95 bytes, content 479 (firmware-rs/net/src/pushover.rs)
     boardLines.Enqueue("push " + PushQuote(title, 95) + " " + PushQuote(body, 479) + (prio != 0 ? " " + prio : ""));
     Log("push: \"" + TruncateUtf8(LineSafe(title), 60) + "\" for the board" + (prio != 0 ? " (priority " + prio + ")" : ""));
   }

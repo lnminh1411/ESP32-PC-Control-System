@@ -1,6 +1,6 @@
 # Dashboard Layout Engine & JSON Schema
 
-The ESP32 PC Controller features a dynamic dashboard engine (`VIEW_DASH`, name `"dash"`). Instead of hardcoding UI screens in C++, panels display widget trees described in JSON. Layouts can be updated on the fly over USB Serial or Wi-Fi (HTTP PUT) and are saved to flash FAT filesystem (`/ffat/layout.json`) without reflashing firmware.
+The ESP32 PC Controller features a dynamic dashboard engine (`VIEW_DASH`, name `"dash"`). Instead of hardcoding UI screens, panels display widget trees described in JSON. Layouts can be updated on the fly over USB Serial or Wi-Fi (HTTP PUT) and are saved to flash FAT filesystem (`/ffat/layout.json`) without reflashing firmware.
 
 ---
 
@@ -210,12 +210,12 @@ The upload script validates JSON locally, verifies limits, and sends the layout 
 
 #### Upload over Serial (COM Port):
 ```bash
-python scripts/layout_upload.py firmware/layouts/example.json --port COM12
+python scripts/layout_upload.py firmware-rs/layouts/example.json --port COM12
 ```
 
 #### Upload over Wi-Fi (HTTP PUT):
 ```bash
-python scripts/layout_upload.py firmware/layouts/example.json --host esp32-pc-control.local
+python scripts/layout_upload.py firmware-rs/layouts/example.json --host esp32-pc-control.local
 ```
 *(The `OTA_PASS` password comes from the `OTA_PASS` environment variable, else from `settings.h`. It crosses your LAN unencrypted, so `--port` over USB is the safer path; five wrong passwords lock the server for 30 s.)*
 

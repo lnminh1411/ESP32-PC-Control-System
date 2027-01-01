@@ -13,6 +13,9 @@ down, `POST /bench` up) or
 
 ## Rust firmware against C++, 2026-12-29
 
+The C++ firmware was removed on 2027-01-01; the last commit with it is 81cf3f9. Sections dated before
+2026-12-28 measured it, so file names in them are C++ files.
+
 The firmware was rewritten in Rust (`firmware-rs`). Both firmwares ran the same tests on the same
 board within a few hours: PC on, Wi-Fi at -20 dBm, PSRAM at 40 MHz with ECC. "Documented" is the
 older value from the sections below.
@@ -357,7 +360,7 @@ OTA went first (a single factory app slot, now 8.9 MB, no rollback). Then:
   option to move it. A few hours after the first flash the main task crashed
   in the ISR's bus lock (`spi_bus_lock_bg_exit`, null `acquiring_dev`):
   ESP-IDF issue 18527, a race the slower ISR made likelier. ESP-IDF is now
-  patched with the upstream fix (`firmware/idf_patches`) and the ISR is
+  patched with the upstream fix (`firmware/idf_patches` at 81cf3f9) and the ISR is
   pinned to core 0 with the flush task, so the ISR went back to flash.
 - Wi-Fi static RX and TX buffers and the BA window went from 8 to 6.
 - About 8 KB of our own static buffers moved to PSRAM (`psramCalloc`): the

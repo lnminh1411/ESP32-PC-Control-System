@@ -1,6 +1,17 @@
 """
-Builds firmware/main/gifs.bin, the pack for the board's gifs partition, from the
-GIFs listed in firmware/gifs/gifs.json. Format: gif_store.h.
+Builds firmware-rs/gifs/gifs.bin, the pack for the board's gifs partition, from the
+GIFs listed in firmware-rs/gifs/gifs.json. Read by firmware-rs/faces/src/gif.rs.
+
+Pack format (little-endian, nothing aligned):
+  "GIFP", u8 version (3), u8 nGif, u16 w, u16 h, u16 frames in all GIFs,
+  u32 bytes of indices once decoded (unused)
+  per GIF: u16 nColors (up to 255), u16 nFrames, nColors x u16 colour (0x0RGB)
+  per frame: u16 duration_ms, u8 flags (bit 0 key frame), u8 nRects,
+    nRects x u16 x, y, w, h (x and w even, w*h a multiple of 8), u32 zLen,
+    zLen bytes of one LZ4 block (no size stored): key frame w*h indices, else
+    the indices of its rects, row-major, then (dy, dx) as i8 for every 8x8
+    block, each landing wholly on the frame
+  then "P565" and every GIF's nColors x u16 RGB565
 
     python scripts/gif_pack.py
 
@@ -27,19 +38,19 @@ import numpy as np
 from PIL import Image, ImageSequence
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GIF_DIR = os.path.join(ROOT, "firmware", "gifs")
-OUT = os.path.join(ROOT, "firmware", "main", "gifs.bin")
+GIF_DIR = os.path.join(ROOT, "firmware-rs", "gifs")
+OUT = os.path.join(ROOT, "firmware-rs", "gifs", "gifs.bin")
 PANEL_W, PANEL_H = 240, 320
 BAND = 8                # rows, as computeFrameRects did on the board
-MAX_DIRTY_RECTS = 8     # gif_store.h
-MAX_GIF_SEGS = 16       # gif_store.h
-MAX_FRAMES = 768        # config.h
-PARTITION = 8 << 20     # gifs in firmware/partitions.csv
+MAX_DIRTY_RECTS = 8     # MAX_RECTS in gif.rs
+MAX_GIF_SEGS = 16       # MAX_GIFS
+MAX_FRAMES = 768        # MAX_FRAMES
+PARTITION = 8 << 20     # gifs in firmware-rs/partitions.csv
 RECT_COST = 200         # pixels: a rect's CASET/RASET/RAMWR and DMA restart take about as long on the bus
 PACK_VERSION = 3        # 1 was zlib frames, 2 had no prediction
-BLOCK = 8               # px: GIF_BLOCK, gif_store.h
+BLOCK = 8               # px: BLOCK
 SHIFT = 24              # px, the furthest a block looks in the frame before
-SKIP = 255              # GIF_SKIP, gif_store.h: this pixel comes from its block's shift
+SKIP = 255              # SKIP: this pixel comes from its block's shift
 
 
 def fill_panel(img):

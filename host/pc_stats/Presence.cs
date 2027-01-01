@@ -1,6 +1,6 @@
 // Is someone at the desk: the camera check is PcHwCtl's (`presence`,
 // docs/ipc.md#presence there, about 3.5 s, frames never leave its agent), the
-// rules are the board's (firmware/main/presence.cpp). The board says how often
+// rules are the board's (firmware-rs/logic/src/presence.rs). The board says how often
 // it wants a check, `!pres <seconds>` every 30 s, and `!pres now` for one
 // straight away; `!pres 0`, or no word for PresWordS, stops them. One check at
 // a time on this thread, so a slow one (the model compiling after an agent

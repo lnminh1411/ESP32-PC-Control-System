@@ -2,7 +2,7 @@
 
 Firmware integration for live weather, advection-based rain nowcasting, tiered rain and typhoon warnings (GDACS cyclone tracking), OwnTracks phone location tracking, and mobile rain alerts (Discord + Pushover).
 
-Runs on the carrier firmware (ESP-IDF 5.5) in its own FreeRTOS task.
+The rules are in `firmware-rs/logic/src/`; requests go out on core 0 and the results are parsed on core 1.
 
 ---
 
@@ -12,7 +12,7 @@ Runs on the carrier firmware (ESP-IDF 5.5) in its own FreeRTOS task.
 - **Dedicated Network Task**: All weather HTTP (Open-Meteo, OpenWeather, Tomorrow.io, RainViewer, GDACS) and the Pushover HTTPS POSTs run in a dedicated FreeRTOS task on Core 0 (`stack = 9 KB`, 48 KB PSRAM buffer), never blocking the main loop or display rendering. OwnTracks MQTT runs in esp-mqtt's own task.
 - **Thread Safety**: Finished structs (`WeatherNow`, `RainAlert`) are published to the main loop under mutex. When changed, `viewsMarkDirty(-1)` is triggered from `weatherPoll()` on the main loop.
 - **Three forecast sources**: Open-Meteo (forecast, AQI, the 17-point nowcast) and, with their keys set, the minute-by-minute rain of the next hour from OpenWeather One Call 4.0 (section 11b) and Tomorrow.io (section 11d). Rain alerts use all of them, plus the radar (section 11c).
-- **SNTP Synchronization**: Once Wi-Fi connects, `board_time.cpp` starts `esp_sntp` pointing to `pool.ntp.org`. Time from the PC stats service (`pc.epoch`) only overrides time if SNTP has never synced. Forecast `utc_offset_seconds` automatically sets local timezone offset if PC stats has not provided `pc.tz_min`.
+- **SNTP Synchronization**: Once Wi-Fi connects, the firmware asks `pool.ntp.org` for the time. Time from the PC stats service (`pc.epoch`) only overrides time if SNTP has never synced. Forecast `utc_offset_seconds` automatically sets local timezone offset if PC stats has not provided `pc.tz_min`.
 
 ---
 
@@ -87,7 +87,7 @@ EMQX Cloud's Serverless broker is free up to a monthly allowance of session minu
 2. **EMQX Broker -> New**, then **Serverless**. Pick the region nearest the board, e.g. Singapore (`ap-southeast-1`) from Vietnam, and keep the free spend limit.
 3. On the deployment's **Overview**, copy the **Address** and the **MQTT over TLS/SSL port** (8883).
 4. **Access Control -> Client Authentication -> Add**: one username and password, or one each for the board and the phone.
-5. The server certificate chains to DigiCert Global Root G2. It is in ESP-IDF's full certificate bundle (`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL`), so no CA file is needed on the board.
+5. The server certificate chains to DigiCert Global Root G2. It is in the firmware's root certificates, so no CA file is needed on the board.
 6. Add the credentials to your `settings.h`:
    ```c
    #define MQTT_URI        "mqtts://<address>:8883"
@@ -103,12 +103,10 @@ EMQX Cloud's Serverless broker is free up to a monthly allowance of session minu
    does), ignores plaintext locations while a secret is set, and encrypts the
    location requests it sends the phone.
 
-**Client footprint** (`owntracks.cpp`):
-- TLS over TCP only. The WebSocket transports are off in sdkconfig.defaults.
+**Client** (`firmware-rs/net/src/owntracks.rs`):
+- TLS over TCP only.
 - Keepalive 120 s.
-- Task stack 4096 B (default 6144). It peaked at 2.85 KB, TLS handshake included (`bench usage`, EMQX, 2026-10-27).
 - A bare broker address in `MQTT_URI` (as the EMQX console shows it) means TLS on port 8883.
-- 512 B receive buffer and 256 B send buffer (the reportLocation command is about 130 B). A location is about 300-450 B. A bigger message arrives in pieces and is joined in a temporary heap copy, up to 4 KB.
 
 ---
 
@@ -348,7 +346,7 @@ Open-Meteo allows up to 10,000 calls per UTC day. The firmware enforces a conser
 
 ## 11b. OpenWeather One Call 4.0
 
-A rain source next to Open-Meteo and Tomorrow.io (11d): `timeline/1min` gives precipitation (mm/h) for each of the next 60 minutes, measured for the exact place, plus the IDs of the weather alerts in force there (`firmware/main/owm.cpp`).
+A rain source next to Open-Meteo and Tomorrow.io (11d): `timeline/1min` gives precipitation (mm/h) for each of the next 60 minutes, measured for the exact place, plus the IDs of the weather alerts in force there (`firmware-rs/logic/src/minutely.rs`).
 
 **Setup**
 
@@ -362,7 +360,7 @@ A rain source next to Open-Meteo and Tomorrow.io (11d): `timeline/1min` gives pr
 
 **Empty answers**: OpenWeather often answers 200 with no minutes (`"data": []`, about 90 bytes), for this place most of the time in 2026-11; the error line counts them (`N of M since boot`) and says why (not JSON, no data field, data empty, or OpenWeather's own message). A failed answer is retried once after 30 s, and for up to 15 min the last good hour still counts while its minutes reach 30 min ahead, so a blank spell doesn't read as dry. A rejected key (401) pauses it for 30 min, a rate limit (429) for 15. The key is in the URL, so URLs are never logged.
 
-**Merging** (`owmRainSummary` in owm.cpp, `mergeRain` in weather.cpp): rain counts from 0.3 mm/h (`OWM_RAIN_MMH`), Open-Meteo's nowcast threshold. A source counts as *fresh and dry* when its last answer saw no rain: OpenWeather for 5 min after a fetch (its 60 minutes), Tomorrow.io for 8 min (its 60 minutes), Open-Meteo for 20 min after a nowcast (its next 60 minutes).
+**Merging** (`firmware-rs/logic/src/weather/merge.rs`): rain counts from 0.3 mm/h (`OWM_RAIN_MMH`), Open-Meteo's nowcast threshold. A source counts as *fresh and dry* when its last answer saw no rain: OpenWeather for 5 min after a fetch (its 60 minutes), Tomorrow.io for 8 min (its 60 minutes), Open-Meteo for 20 min after a nowcast (its next 60 minutes).
 
 - **Two or three see rain**: a warning. The earliest minute-by-minute start wins (Open-Meteo's only when neither has one), the intensity is the highest.
 - **One sees rain** (thresholds in settings.h):
@@ -382,13 +380,13 @@ Discord rain posts and the media screen's rain box say who saw it: `Open-Meteo`,
 
 Both forecasts are models: in Hanoi Open-Meteo's 15-min data is interpolated from hourly
 runs, and on 10-29 neither saw the drizzle at 05:00. The radar sees rain that is falling
-(`firmware/main/radar.cpp`; free, no key, `RADAR_ENABLED 0` turns it off).
+(`firmware-rs/logic/src/radar.rs`; free, no key, `RADAR_ENABLED 0` turns it off).
 
 - **Place**: the same as OpenWeather's (the phone while away, else home).
 - **Fetch**: `api.rainviewer.com/public/weather-maps.json` for the newest frame (every
   10 min, about 10 min late), then one 256 px tile centred on the place
   (`/256/7/<lat>/<lon>/2/0_0.png`: zoom 7, ~1.1 km a pixel, ~140 km across, Universal Blue,
-  no smoothing). The PNG is decoded with LovyanGFX's pngle (~44 KB, PSRAM) and each pixel's
+  no smoothing). The PNG is decoded and each pixel's
   colour mapped back to dBZ through the scheme's table.
 - **Rain here**: 15 dBZ or more (`RADAR_RAIN_DBZ`, ~0.3 mm/h) on 3+ pixels
   (`RADAR_HERE_MIN_PX`) within 2.5 km (`RADAR_HERE_KM`). Rain rate from Marshall-Palmer
@@ -413,7 +411,7 @@ runs, and on 10-29 neither saw the drizzle at 05:00. The radar sees rain that is
 
 ## 11d. Tomorrow.io
 
-A third forecast source, minute by minute like OpenWeather (`firmware/main/tomorrow.cpp`).
+A third forecast source, minute by minute like OpenWeather (`firmware-rs/logic/src/minutely.rs`).
 `TOMORROW_API_KEY` in settings.h (app.tomorrow.io, free tier); empty = off.
 
 - **Place**: the same as OpenWeather's (the phone while away, else home). A move fetches the

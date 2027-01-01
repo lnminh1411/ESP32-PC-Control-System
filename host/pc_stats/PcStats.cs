@@ -17,7 +17,7 @@
 //   key = @counter <category> | <counter> | <instance> [| scale]   any Windows perf counter
 //   @source <name> <url> <ms>            poll HTTP key=value stream on background thread
 //
-// Wire format, ASCII lines (firmware side: firmware/carrier_main/pcstats.h):
+// Wire format, ASCII lines (firmware side: firmware-rs/link/src/stats.rs):
 //   @s key=value key=value ...   (split into lines <= 300 chars)
 //   @t key text                  (text stats, UTF-8, up to 120 bytes)
 //   @e <seq>                     end of one sample (every @interval ms, default 500)
@@ -137,7 +137,7 @@ partial class PcStats : ServiceBase {
   static extern void HidD_GetHidGuid(out Guid hidGuid);
 
   // WinUSB: the board's vendor bulk interface, bound by its MS OS 2.0
-  // descriptors and published under this GUID (firmware/main/usb.cpp)
+  // descriptors and published under this GUID (firmware-rs/link/src/usb.rs)
   static readonly Guid WinUsbInterfaceGuid = new Guid("39531AD1-55E5-4933-869D-123B4E7D172C");
   const byte WinUsbPipeOut = 0x04;
   const byte WinUsbPipeIn = 0x84;

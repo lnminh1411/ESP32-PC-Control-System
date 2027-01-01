@@ -133,12 +133,10 @@ reasons behind it:
 ### Opto GPIO rules (firmware)
 
 All five opto pins are initialised the same way, implemented in
-[`../firmware/main/optos.cpp`](../firmware/main/optos.cpp):
-pre-stage the output latch LOW with `gpio_set_level(pin, 0)` while the pin
-is still Hi-Z, then switch it to an output with `gpio_config`. The pin goes
-Hi-Z (held low by the 10k) -> driven LOW, with no window where it can drive
-HIGH. `optosInit()` is the first thing `app_main` runs. Pulses are ended by
-one-shot `esp_timer`s.
+[`../firmware-rs/board/src/io.rs`](../firmware-rs/board/src/io.rs) (`Pulses`):
+the pins are driven LOW as the first act of `main`, before anything else
+starts, so a pin goes from Hi-Z (held low by the 10k) to driven LOW. A
+hardware timer (RMT) ends each pulse, even if both cores hang.
 
 - Reset is a short pulse only (HIGH 200 ms, then LOW). Holding it HIGH keeps
   the PC in reset; it never powers it off.

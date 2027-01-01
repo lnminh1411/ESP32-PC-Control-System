@@ -30,4 +30,4 @@ are the same in both firmwares except where the table says so.
 | `layout <show\|reload\|default\|begin\|data <b64>\|end>` | Dashboard layouts |
 | `weather <show\|refresh\|demo [rain\|typhoon]\|clear\|storms\|home <lat>,<lon> [name]\|test-alert\|owm-check\|end-reset>` | Weather: state, refetch, 5-min demo, home place, a test alert, an OpenWeather merge test, reset the rain-end accuracy stats |
 | `bench [all\|usage\|cpu\|mem\|flash\|spi\|faces\|usb <KB>\|psram [MB]]` | Memory use and stacks, speed tests, PSRAM stress. `faces` (Rust only) times the drawing of six faces, the median of 15 draws each. `all` leaves out `usb` and `psram` |
-| `socks` | Free internal RAM and PSRAM. The Rust firmware keeps no socket list; the C++ firmware lists the open sockets |
+| `socks` | Free internal RAM and PSRAM. |

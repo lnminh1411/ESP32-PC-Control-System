@@ -87,7 +87,7 @@ fn constant(value: &str) -> Option<(String, String)> {
 }
 
 fn main() {
-    let folder = Path::new("../../firmware/main");
+    let folder = Path::new(".");
     let mut values = defines(&folder.join("settings_or_example.h"));
     let mut example = values.clone();
     example.extend(defines(&folder.join("settings_example.h")));

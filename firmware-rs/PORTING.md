@@ -1,6 +1,6 @@
 # Working on the Rust firmware
 
-The board runs this firmware. The C++ firmware in `firmware/` is the fallback. Both must keep the same USB protocol, `settings.h` and saved settings, so either one works with the current PC helper. What each part does: [docs/firmware.md](../docs/firmware.md).
+The board runs this firmware. It replaced a C++ firmware, removed on 2027-01-01 (last commit with it: 81cf3f9). Keep the USB protocol, `settings.h` and saved settings as they are: the PC helper and boards in use depend on them. What each part does: [docs/firmware.md](../docs/firmware.md).
 
 ## Layout
 
@@ -11,7 +11,10 @@ The board runs this firmware. The C++ firmware in `firmware/` is the fallback. B
 | `link/` | PC protocol, USB descriptors, console parser, PC warnings |
 | `net/` | Discord, HTTP, WebSocket, MQTT, phone location, Pushover, Wake-on-LAN, clock, web routes |
 | `logic/` | Power, night, presence, door and reset, lights, weather |
-| `settings/` | `settings.h` as constants |
+| `settings/` | `settings.h`, its defaults and example, turned into constants |
+| `gifs/` | GIF sources, `gifs.json` and the built pack `gifs.bin` |
+| `layouts/` | An example dashboard layout |
+| `partitions.csv` | The flash map, for `fw_rs.py flash --full` |
 | `testwhy/` | The `why!` test guard |
 | `board/` | Hardware, tasks and the glue. Its own workspace, built with the `esp` toolchain |
 | `patches/` | The PSRAM ECC patch for esp-hal |
@@ -39,7 +42,7 @@ The board runs this firmware. The C++ firmware in `firmware/` is the fallback. B
 - Internal RAM is scarce (Wi-Fi, DMA, stacks). Big buffers come from the caller or from `alloc`, which is PSRAM. Never put one on a stack.
 - Constants from `settings.h` are `settings::KEY`, with the same names. A value that is a plain word (`VIEW_METRICS`) is a `&str`.
 - `board` uses esp-hal 1.3 from `K:/scratch/rust-board/esp-hal`: upstream commit `019c337` plus the patch in `patches/`, which is not merged upstream. Do not change that clone without updating the patch file.
-- The `ffat` partition holds the layout and text images in a format of our own (`board/src/files.rs`). The C++ firmware formats it again when it comes back. The NVS partition is shared: keep key names and value types equal to the C++.
+- The `ffat` partition holds the layout and text images in a format of our own (`board/src/files.rs`). Keep key names and value types in the NVS partition: boards in use hold them.
 
 ## Rules
 
@@ -54,7 +57,7 @@ The board runs this firmware. The C++ firmware in `firmware/` is the fallback. B
 
 ## Known limits
 
-- Expired TLS certificates are accepted, as in the C++.
+- Expired TLS certificates are accepted.
 - There is no core dump. Panics and hangs leave backtraces, logged at the next boot.
 - The radio library switches the chip temperature sensor by itself. `io.rs` overrides those calls; never wait for the sensor without a limit.
 - `embassy-net` can wake only one task that waits for an address. Use `wifi::online()` in every task except `keep_joined`.
@@ -69,10 +72,10 @@ python scripts/fw_rs.py build
 python scripts/fw_rs.py flash
 ```
 
-Options work before or after the action: `python scripts/fw_rs.py --slot other --bin try_io build`. `--slot` gives a second build its own folder. Do not add other target folders or debug builds of the board: they are large. Setup, flashing and the way back to C++: [docs/build-and-flash.md](../docs/build-and-flash.md).
+Options work before or after the action: `python scripts/fw_rs.py --slot other --bin try_io build`. `--slot` gives a second build its own folder. Do not add other target folders or debug builds of the board: they are large. Setup and flashing: [docs/build-and-flash.md](../docs/build-and-flash.md).
 
 ## Never
 
-- Open or print `firmware/main/settings.h`, `Settings.g.cs`, `config.env`, `pchwctl.json`, any generated `settings.rs`, or any token, key, webhook or password. No home coordinates or place names in code, tests or reports.
+- Open or print `firmware-rs/settings/settings.h`, `Settings.g.cs`, `config.env`, `pchwctl.json`, any generated `settings.rs`, or any token, key, webhook or password. No home coordinates or place names in code, tests or reports.
 - Share a board image or ELF, or a backup of the app region. They contain the secrets from `settings.h`.
 - Pulse the PC reset line, power the PC off, or send real Discord posts and pushes as a test without the user's yes. The console command `reset` resets the PC; `reboot` restarts the board.

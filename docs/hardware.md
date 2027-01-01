@@ -41,7 +41,7 @@ boots. (That turned out not to hold in ROM download mode; see
 ([pcb/main.ato](../pcb/main.ato)) is the source of truth;
 `python scripts/check_pins.py` checks it against the firmware's `PIN_*`
 settings ([settings.md](settings.md); defaults in
-`firmware/main/settings_or_example.h`).
+`firmware-rs/settings/settings_or_example.h`).
 
 ## Assembly notes
 
@@ -86,7 +86,7 @@ stay low. eFuses can only be written once, so this cannot be undone. What
 still works afterwards:
 - flashing over the USB-Serial-JTAG port (a 1200-baud touch on the app's COM
   port reboots into the ROM, which shows up as a new COM port;
-  `scripts/idf_flash.py` does this);
+  `scripts/fw_rs.py flash` does this);
 - the application's own USB-OTG device (CDC console, a WinUSB bulk stats
   link, and HID: vendor reports as the stats link's fallback, plus the System
   Control sleep and power-down keys).
@@ -119,8 +119,8 @@ revision could move the door rows off GPIO38-42 instead.
   flashing. Fixed with an eFuse, see
   [above](#keyfob-presses-during-flashing-efuse-fix).
 - **Main task stack:** 8 KB overflowed while drawing the 128 px clock digits
-  and rebooted the board. The ESP-IDF build gives the main task 10 KB
-  (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`).
+  and rebooted the board. Drawing now runs on a 48 KB stack
+  ([firmware.md](firmware.md#threads)).
 - **PSRAM at 40 MHz with ECC** since 2026-10-28: at 80 MHz the PC's power-on
   sag flipped PSRAM bits ([firmware.md](firmware.md#psram-hardening)).
 

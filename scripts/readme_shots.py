@@ -36,7 +36,7 @@ from panel_shot import shot_on
 
 SERVICE = "ESP32PcStats"
 ART_ID = 4242
-TITLE_FONT = (20, True)   # fontHead() in textimg.cpp's fontSize()
+TITLE_FONT = (20, True)   # fontHead() in the firmware's textimg.rs
 
 # A busy afternoon: build running, music on, local model generating.
 BASE_STATS = {
@@ -64,7 +64,7 @@ BASE_TEXT = {
     "pc.vpn": "vpn", "pc.vpn_stack": "vpn", "pc.exit_loc": "SG",
 }
 LOCAL_AI_BUSY = ({"ai.phase": 4, "ai.active": 1}, {"ai.phase_name": "generating"})
-# PC usage warnings (pcwarn.cpp, default limits): fed as real stats so the
+# PC usage warnings (pcwarn.rs, default limits): fed as real stats so the
 # board's 2 s averages trip them, not with `pcwarn demo`
 WARN_PC = ({"cpu_temp": 86, "gpu1_load": 96, "ram_load": 84}, {})
 WARN_ONE = ({"ram_load": 84}, {})
@@ -202,7 +202,7 @@ def cover():
 
 
 def rgb444(img):
-    """Two pixels in three bytes, the `@a begin ... 444` format art.cpp unpacks."""
+    """Two pixels in three bytes, the `@a begin ... 444` format cover.rs unpacks."""
     px = [(r >> 4, g >> 4, b >> 4) for r, g, b in img.getdata()]
     out = bytearray()
     for (r0, g0, b0), (r1, g1, b1) in zip(px[0::2], px[1::2]):

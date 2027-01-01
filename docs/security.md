@@ -16,9 +16,8 @@ the risks left open on purpose and what to check if an attack is suspected.
 
 | Secret | In |
 |---|---|
-| Discord token, Wi-Fi, MQTT, Pushover, OWM / Tomorrow keys, `OTA_PASS`, `OWNTRACKS_SECRET`, `LINK_KEY` | `firmware/main/settings.h` (git-ignored), compiled into the board firmware |
+| Discord token, Wi-Fi, MQTT, Pushover, OWM / Tomorrow keys, `OTA_PASS`, `OWNTRACKS_SECRET`, `LINK_KEY` | `firmware-rs/settings/settings.h` (git-ignored), compiled into the board firmware |
 | `DISCORD_SHOT_WEBHOOK`, `LINK_KEY` | Also compiled into `ESP32-Helper.exe`; install folder is SYSTEM + Administrators only |
-| Core dumps | Hold the Discord token: erased after the boot summary unless `COREDUMP_KEEP` |
 
 ## If an attack is suspected
 

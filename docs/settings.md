@@ -1,7 +1,7 @@
 # Settings
 
 Everything that describes this setup lives in one file,
-`firmware/main/settings.h` (gitignored; copy `settings_example.h` to start).
+`firmware-rs/settings/settings.h` (gitignored; copy `settings_example.h` to start).
 The secrets come first (Wi-Fi, Discord, HTTP password, MQTT, Pushover, Wake-on-LAN,
 OpenWeather, Tomorrow.io, home place), then the rest of its 229 keys grouped by topic:
 board pins and panels, Wi-Fi TX power (`NET_WIFI_TX_DBM`, 8 dBm), status LED,
@@ -16,10 +16,7 @@ fonts). Every key has a default equal to the old hardcoded value in
 before. Without a `settings.h` (CI) the build uses
 `settings_example.h`: placeholders, nothing joins a network.
 
-- After editing `settings.h`, touch `firmware/main/settings_or_example.h`
-  before building (ccache's direct mode once handed back a stale image; a
-  real image is ~1.6 MB, a placeholder one ~1.1 MB). CMake re-runs on its
-  own when `settings.h` appears or goes away.
+- A changed `settings.h` rebuilds the firmware by itself.
 - `host/pc_stats/build.cmd` reads only the `HOST_*` keys plus
   `LINK_KEY` and `DISCORD_SHOT_WEBHOOK` (`gen_settings.ps1` ->
   `Settings.g.cs`); no other secret ends up in the exe. Changing one means
@@ -46,7 +43,7 @@ feature is off.
 | Key | For |
 |---|---|
 | `WIFI_SSID`, `WIFI_PASS` | Wi-Fi (2.4 GHz) |
-| `DISCORD_TOKEN`, `DISCORD_APP_ID`, `DISCORD_GUILD_ID`, `DISCORD_OWNER_ID` | The Discord bot ([discord.md](discord.md)); setup steps are in `firmware/main/discord.h` |
+| `DISCORD_TOKEN`, `DISCORD_APP_ID`, `DISCORD_GUILD_ID`, `DISCORD_OWNER_ID` | The Discord bot ([discord.md](discord.md)). Create an application and a bot at discord.com/developers, invite it with the `bot` and `applications.commands` scopes; the owner id is your own user id |
 | `DISCORD_CH_PC`, `DISCORD_CH_WEATHER`, `DISCORD_CH_LOG`, `DISCORD_CH_CONTROL` | Channel ids |
 | `DISCORD_CH_CLAUDE`, `DISCORD_CH_AGY` | The PC's Discord Agent Bridge channels (Claude CLI, agy); the board posts "PC is off" / "Agent bridge unreachable" there ([discord.md](discord.md#agent-bridge-channels)). Empty = off. The bridge reads these and the four bot keys above from `settings.h` itself, so keep the `#define KEY "value"` form |
 | `DISCORD_CH_ACT`, `ACT_KEY` | Watch-button relay: webhook messages `!act <name> <ACT_KEY>` in that channel run an action ([discord.md](discord.md#watch-buttons-act-relay)). Both set = on; needs Message Content intent and Manage Messages in the channel |
@@ -60,7 +57,6 @@ feature is off.
 | `WEATHER_HOME` | Home place, `lat,lon[,name]`, applied at boot |
 | `OWM_API_KEY` | OpenWeather One Call 4.0 |
 | `TOMORROW_API_KEY` | Tomorrow.io minutely rain |
-| `COREDUMP_KEEP` | Not a secret, but in that section: `true` keeps the flash core dump after its summary is logged (for `idf_flash.py --idf coredump-info`); default `false` erases it, since a dump can hold secrets |
 
 ## Every other key
 
@@ -69,5 +65,3 @@ their defaults and notes, one table per topic. It is generated from
 `settings_or_example.h` by `python scripts/settings_doc.py`; run it again after
 adding a setting.
 
-`firmware/sdkconfig.defaults` (the ESP-IDF options) is summed up in
-[firmware.md](firmware.md#esp-idf-configuration).

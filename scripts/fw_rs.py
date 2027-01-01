@@ -4,7 +4,8 @@
     python scripts/fw_rs.py lint                 clippy -D warnings, host crates and board
     python scripts/fw_rs.py build [--bin NAME]   board firmware (esp toolchain), app image next to the ELF
     python scripts/fw_rs.py flash                build, then write the app over USB (saved settings stay)
-    python scripts/fw_rs.py flash --gifs         the same, and the GIF pack (firmware/main/gifs.bin)
+    python scripts/fw_rs.py flash --gifs         the same, and the GIF pack (firmware-rs/gifs/gifs.bin)
+    python scripts/fw_rs.py flash --full         a new board: bootloader, partition table, app and GIF pack
     --slot NAME                                  own build folder while another build runs (default esp32)
 """
 
@@ -21,6 +22,11 @@ SHARED = Path(r"K:\cache\br-target")
 ESPFLASH = Path(r"K:\cache\esp-tools\espflash.exe")
 IDF_PYTHON = r"C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe"
 TRIPLE = "xtensa-esp32s3-none-elf"
+SAVE_IMAGE = [ESPFLASH, "save-image", "--chip", "esp32s3", "--flash-size", "16mb"]
+FLASH_MAP = ROOT / "partitions.csv"
+GIF_PACK = ROOT / "gifs/gifs.bin"
+APP_PORT = "COM12"
+SERVICE = "ESP32PcStats"
 QUIET = 0x08000000 | 0x00004000
 
 
@@ -47,23 +53,64 @@ def run(cmd: list, cwd: Path, env: dict) -> int:
                           creationflags=QUIET if os.name == "nt" else 0).returncode
 
 
-def flash(image: Path, gifs: bool) -> int:
-    pack = ["0x7F0000", ROOT.parent / "firmware/main/gifs.bin"] if gifs else []
-    done = subprocess.run([IDF_PYTHON, "-u", __file__, "--write", "0x10000", image, *pack], cwd=ROOT)
-    return done.returncode
+def boot_parts(elf: Path, env: dict) -> list:
+    """espflash's bootloader and the partition table, cut from a merged image so the saved settings between them and the app stay."""
+    merged = elf.with_suffix(".merged.bin")
+    code = run([*SAVE_IMAGE, "--flash-mode", "dio", "--flash-freq", "80mhz", "--merge", "--skip-padding",
+                "--partition-table", FLASH_MAP, elf, merged], BOARD, env)
+    if code:
+        sys.exit(code)
+    data = merged.read_bytes()
+    merged.unlink()
+    parts = []
+    for name, start, end in (("bootloader", 0, 0x8000), ("partitions", 0x8000, 0x9000)):
+        part = elf.with_name(name + ".bin")
+        part.write_bytes(data[start:end].rstrip(b"\xff"))
+        parts += [hex(start), part]
+    return parts
 
 
-def rom_port(usb) -> str | None:
+def service(action: str) -> None:
+    """sc start/stop, elevated. Nothing to do when the service is missing or already in that state."""
+    query = subprocess.run(["sc", "query", SERVICE], capture_output=True, text=True, check=False)
+    state = next((line.split()[-1] for line in query.stdout.splitlines() if "STATE" in line), None)
+    if state is None or state in (("STOPPED",) if action == "stop" else ("RUNNING", "START_PENDING")):
+        return
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+                    f"Start-Process sc.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '{action}','{SERVICE}'"],
+                   check=False)
+
+
+def esptool(port: str, *cmd) -> int:
+    done = subprocess.Popen([sys.executable, "-m", "esptool", "--chip", "esp32s3", "-p", port, "-b", "460800",
+                             "--before", "default_reset", "--after", "hard_reset", *cmd],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    for line in done.stdout:
+        if not line.startswith("Writing at 0x"):
+            print(line, end="")
+    return done.wait()
+
+
+def find_rom() -> str | None:
+    """The ROM's USB-Serial-JTAG port (interface 0), else any Espressif port that is not the app's."""
+    import serial.tools.list_ports
+
+    ports = [p for p in serial.tools.list_ports.comports() if p.vid == 0x303A and p.device != APP_PORT]
+    exact = [p for p in ports if p.pid == 0x1001 and "MI_00" in f"{p.hwid}{p.location}".upper()]
+    return next((p.device for p in exact + ports), None)
+
+
+def rom_port() -> str | None:
     import serial
 
     try:
-        with serial.Serial("COM12", 1200) as port:
+        with serial.Serial(APP_PORT, 1200) as port:
             port.dtr = False
             time.sleep(0.2)
     except serial.SerialException:
         pass
     for _ in range(200):
-        if found := usb.rom_port({"COM12"}):
+        if found := find_rom():
             time.sleep(1)
             return found
         time.sleep(0.1)
@@ -71,19 +118,17 @@ def rom_port(usb) -> str | None:
 
 
 def write(parts: list) -> int:
-    import idf_flash as usb
-
-    usb.service("stop")
+    service("stop")
     try:
         for _ in range(3):
-            port = rom_port(usb)
+            port = rom_port()
             if port is None:
                 print("no download-mode port appeared")
-            elif usb.esptool(port, "default_reset", "hard_reset", "write_flash", *parts)[0] == 0:
+            elif esptool(port, "write_flash", *parts) == 0:
                 return 0
         return 1
     finally:
-        usb.service("start")
+        service("start")
 
 
 def main() -> int:
@@ -94,6 +139,7 @@ def main() -> int:
     ap.add_argument("--slot", default="esp32")
     ap.add_argument("--bin", default="board")
     ap.add_argument("--gifs", action="store_true")
+    ap.add_argument("--full", action="store_true")
     given = sys.argv[1:]
     cut = given.index("--") if "--" in given else len(given)
     args, rest = ap.parse_args(given[:cut]), given[cut + 1:]
@@ -110,9 +156,14 @@ def main() -> int:
         return code
     elf = Path(env["CARGO_TARGET_DIR"]) / TRIPLE / "release" / args.bin
     image = elf.with_suffix(".bin")
-    code = run([ESPFLASH, "save-image", "--chip", "esp32s3", "--flash-size", "16mb", elf, image], BOARD, env)
+    code = run([*SAVE_IMAGE, elf, image], BOARD, env)
     print(f"image: {image}")
-    return code or (flash(image, args.gifs) if args.do == "flash" else 0)
+    if code or args.do == "build":
+        return code
+    parts = [*(boot_parts(elf, env) if args.full else []), "0x10000", image]
+    if args.full or args.gifs:
+        parts += ["0x7F0000", GIF_PACK]
+    return subprocess.run([IDF_PYTHON, "-u", __file__, "--write", *parts], cwd=ROOT).returncode
 
 
 if __name__ == "__main__":

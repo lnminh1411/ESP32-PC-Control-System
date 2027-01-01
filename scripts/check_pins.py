@@ -18,7 +18,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ATO = os.path.join(ROOT, "pcb", "main.ato")
-MAIN = os.path.join(ROOT, "firmware", "main")
+MAIN = os.path.join(ROOT, "firmware-rs", "settings")
 DEFAULTS = os.path.join(MAIN, "settings_or_example.h")
 SETTINGS = os.path.join(MAIN, "settings.h")
 if not os.path.exists(SETTINGS):

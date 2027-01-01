@@ -58,9 +58,7 @@ layout is real. What each panel shows and when: [docs/screens.md](docs/screens.m
 - **Board:** rev 3.1 carrier, 45.7 x 138.2 mm, 3 ST7789 panels on one SPI
   bus, 5 optocouplers, a 12 V boost ([docs/hardware.md](docs/hardware.md)).
 - **Firmware:** Rust on esp-hal and embassy, in [`firmware-rs/`](firmware-rs/)
-  ([docs/firmware.md](docs/firmware.md)). The C++ firmware it replaced
-  (ESP-IDF 5.5.6 with LovyanGFX) stays in [`firmware/`](firmware/) as the
-  fallback.
+  ([docs/firmware.md](docs/firmware.md)).
 - **PC helper:** `ESP32-Helper.exe`, a .NET 10 Windows service with a
   user-session half, in [`host/pc_stats/`](host/pc_stats/)
   ([docs/helper.md](docs/helper.md)).
@@ -78,7 +76,7 @@ layout is real. What each panel shows and when: [docs/screens.md](docs/screens.m
 
 ## Quick start
 
-1. Copy `firmware/main/settings_example.h` to `settings.h` and fill in the
+1. Copy `firmware-rs/settings/settings_example.h` to `settings.h` and fill in the
    secrets ([docs/settings.md](docs/settings.md)).
 2. Build and flash over USB ([docs/build-and-flash.md](docs/build-and-flash.md)):
 
@@ -87,7 +85,7 @@ layout is real. What each panel shows and when: [docs/screens.md](docs/screens.m
    ```
 
    The build needs a patched esp-hal clone; that page says how to make it. A
-   new board also needs one `python scripts/idf_flash.py` first, for the
+   new board also needs one `python scripts/fw_rs.py flash --full` first, for the
    bootloader, partition table and GIF pack.
 
 3. Build and install the PC helper from an elevated shell
@@ -108,7 +106,8 @@ layout is real. What each panel shows and when: [docs/screens.md](docs/screens.m
 |---|---|
 | [screens.md](docs/screens.md) | The faces, warnings on them, PC usage warnings |
 | [hardware.md](docs/hardware.md) | The board, pin map, assembly, the eFuse fix, bring-up findings, building the PCB |
-| [firmware.md](docs/firmware.md) | The Rust firmware's crates, display pipeline, threads, saved data, crash reports; the C++ fallback; PSRAM hardening |
+| [central-linking.md](docs/central-linking.md) | How this board and the four companion projects connect |
+| [firmware.md](docs/firmware.md) | The Rust firmware's crates, display pipeline, threads, saved data, crash reports; PSRAM hardening |
 | [console.md](docs/console.md) | Every console command |
 | [power-and-night.md](docs/power-and-night.md) | Power control, Wake-on-LAN setup, night and low power mode, the power-on brownout |
 | [discord.md](docs/discord.md) | Channels, the control panel, Pushover, screenshots |
@@ -126,8 +125,7 @@ layout is real. What each panel shows and when: [docs/screens.md](docs/screens.m
 
 | Path | Contents |
 |---|---|
-| [`firmware-rs/`](firmware-rs/) | The board's firmware, in Rust ([rules](firmware-rs/PORTING.md)) |
-| [`firmware/`](firmware/) | The C++ fallback firmware, `settings.h`, the partition table and the GIFs |
+| [`firmware-rs/`](firmware-rs/) | The board's firmware, in Rust ([rules](firmware-rs/PORTING.md)), with `settings.h`, the partition table and the GIFs |
 | [`host/pc_stats/`](host/pc_stats/) | The PC helper ([README](host/pc_stats/README.md)) |
 | [`pcb/`](pcb/) | atopile netlist, KiCad board, footprints ([README](pcb/README.md)) |
 | [`scripts/`](scripts/) | PCB build chain, flashing, uploads, screenshots ([README](scripts/README.md)) |

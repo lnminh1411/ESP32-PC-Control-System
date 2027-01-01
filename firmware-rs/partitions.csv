@@ -1,0 +1,8 @@
+# Flash map. The firmware uses fixed offsets (firmware-rs/board/src/files.rs, display.rs);
+# espflash turns this file into the table for a new board (scripts/fw_rs.py flash --full).
+# Name,   Type, SubType,   Offset,   Size
+nvs,      data, nvs,       0x9000,   0x5000,
+factory,  app,  factory,   0x10000,  0x6E0000,
+ffat,     data, fat,       0x6F0000, 0x100000,
+gifs,     data, undefined, 0x7F0000, 0x800000,
+coredump, data, coredump,  0xFF0000, 0x10000,

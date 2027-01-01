@@ -1,4 +1,4 @@
-// The PC helper's settings: the HOST_* keys of firmware/main/settings.h
+// The PC helper's settings: the HOST_* keys of firmware-rs/settings/settings.h
 // (defaults in settings_or_example.h), as constants in Settings.g.cs, which
 // build.cmd generates with gen_settings.ps1.
 using System;

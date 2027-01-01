@@ -1,15 +1,13 @@
 # Firmware
 
 The board runs the Rust firmware in `firmware-rs/`. It uses esp-hal, esp-rtos
-and embassy, with no ESP-IDF underneath. The C++ firmware in `firmware/`
-(ESP-IDF 5.5.6 with LovyanGFX) did the same job before it and stays in the
-repo as the fallback. Both read the same `settings.h`, speak the same USB
-protocol to the PC helper and keep their saved settings in the same place.
+and embassy, with no ESP-IDF underneath. It replaced a
+C++ firmware on ESP-IDF, removed on 2027-01-01 (last commit with it: 81cf3f9).
 
-Building, flashing and going back to C++:
+Building and flashing:
 [build-and-flash.md](build-and-flash.md). Settings: [settings.md](settings.md).
-Speed and memory of both: [benchmark.md](benchmark.md). Rules for changing the
-Rust code: [firmware-rs/PORTING.md](../firmware-rs/PORTING.md).
+Speed and memory: [benchmark.md](benchmark.md). Rules for changing the
+code: [firmware-rs/PORTING.md](../firmware-rs/PORTING.md).
 
 ## Crates
 
@@ -40,7 +38,7 @@ The rules never touch hardware. They return a list of actions, and
   a second), and a token bucket keeps the shared bus under 95%. GIFs slow
   down instead of dropping frames when the bus is busy. `fps` shows and
   tunes it.
-- **RGB444 on the wire** (12 bits per pixel, 25% less data than RGB565). In Rust a GIF
+- **RGB444 on the wire** (12 bits per pixel, 25% less data than RGB565). A GIF
   that plays on one panel only goes out as RGB565, for smoother colours. When a second
   GIF starts or stops, the panel changes mode and gets its whole picture again.
 - **Two cores:** core 1 draws and decodes GIFs, core 0 diffs and sends. A GIF
@@ -50,8 +48,8 @@ The rules never touch hardware. They return a list of actions, and
 ## Other behaviour
 
 - **Door buttons B1-B4** (GPIO39-42): 500 ms presses, one at a time, with a
-  500 ms gap enforced in firmware (the board has no hardware interlock). In
-  Rust a hardware timer (RMT) ends each press, after 5 s at most, even if both
+  500 ms gap enforced in firmware (the board has no hardware interlock). A
+  hardware timer (RMT) ends each press, after 5 s at most, even if both
   cores hang.
 - **Motherboard reset** (GPIO1): 200 ms pulse, only on the `reset` command,
   never at boot. The same timer ends it, after 1 s at most. All opto pins are driven LOW first thing at boot.
@@ -95,16 +93,14 @@ took a face from 21 to 17 ms.
 ## Saved data
 
 - **Settings** (views, faces, brightness, night mode, home, budgets) are in
-  the NVS partition in ESP-IDF's format, under the same names in both
-  firmwares. If the partition is unusable, the firmware erases it once and
+  the NVS partition in ESP-IDF's format, under fixed
+  names. If the partition is unusable, the firmware erases it once and
   starts on defaults.
-- **`layout.json` and saved text images** are in the `ffat` partition. The Rust
-  firmware keeps them in a small format of its own, the C++ firmware in a FAT
-  file system. Each formats the partition its own way, so these files do not
-  survive a switch.
+- **`layout.json` and saved text images** are in the `ffat` partition, in a small
+  format of the firmware's own.
 
-The partition table is the same for both (`firmware/partitions.csv`): one
-6.9 MB app slot, 1 MB `ffat`, 8 MB `gifs`, 20 KB NVS and 64 KB for C++ core dumps.
+The partition table (`firmware-rs/partitions.csv`) has one 6.9 MB app slot, 1 MB
+`ffat`, 8 MB `gifs`, 20 KB NVS and an unused 64 KB `coredump`.
 There is no OTA.
 
 ## Crashes and hangs
@@ -125,10 +121,10 @@ the build that is on the board. The tool is in the `esp` Rust toolchain.
 
 - esp-hal comes from a local clone with a patch for PSRAM ECC that upstream has
   not merged ([firmware-rs/patches](../firmware-rs/patches)). Without the clone the board
-  does not build ([build-and-flash.md](build-and-flash.md#what-the-rust-build-needs)).
-- An expired TLS certificate is accepted, as in the C++ firmware. A
+  does not build ([build-and-flash.md](build-and-flash.md#what-the-build-needs)).
+- An expired TLS certificate is accepted. A
   certificate from an unknown issuer or for another host is refused.
-- The restart after a brownout has not been tried in Rust at a real PC power-on.
+- The restart after a brownout has not been tried at a real PC power-on.
 
 ## PSRAM hardening
 
@@ -164,68 +160,13 @@ with the PC on and no power event, which a bad boot tuning does not explain.
 
 **The rest of the fix** (commit f366c8b):
 - ECC corrects single-bit errors. 512 KB of the 8 MB holds the check bits,
-  leaving 7680 KB. The Rust
+  leaving 7680 KB. The
   firmware checks the hardware's error flag every 10 s and logs
-  `psram: ECC corrected ...` with the PC state. The C++ firmware reads the
-  error counter instead, which stays at 0 on this chip, so it never logs one.
+  `psram: ECC corrected ...` with the PC state. The chip's error
+  counter is no use for this: it stays at 0.
 - A brownout boot restarts once more after 3 s (above).
-- The VFS select tables live in internal RAM (C++ only).
 - Wi-Fi TX power is capped at 8 dBm to draw less from the shared 5 V.
 
 **Cost:** PSRAM bandwidth roughly halves (copy 15 MB/s instead of 31), and a
-full panel frame took the C++ firmware 33-37 ms instead of 28-29 ms. The numbers are in
+full panel frame took the earlier C++ firmware 33-37 ms instead of 28-29 ms. The numbers are in
 [benchmark.md](benchmark.md).
-
-## The C++ firmware (fallback)
-
-`firmware/` is plain ESP-IDF 5.5.6 with LovyanGFX (a git submodule behind a
-wrapper component) for drawing. Each panel draws into a sprite (PSRAM for
-panel 1; internal RAM for panels 2 and 3 when it fits), and esp_lcd sends
-RGB444. Panics leave an ELF core dump in flash.
-
-### Modules
-
-| Module | Does |
-|---|---|
-| `config.h`, `display_config.h` | Pins, timings, panel table |
-| `display` | Panel init, flush task on core 0, dirty-rectangle engine, RGB444 push over SPI + DMA, backlights, SPI budget |
-| `views` | What each panel shows (`pc`, `media`, `ai`, `gif`, `dash`, and the `status`, `stats` and `metrics` pages), saved in NVS; the dynamic FPS engine |
-| `screens` | The faces ([screens.md](screens.md)) and which one each view picks |
-| `layout` | JSON dashboard pages from `/ffat/layout.json` ([layouts.md](layouts.md)) |
-| `pcstats`, `textimg`, `art` | Stats the PC sends; PC-rendered text bitmaps; cover art |
-| `vis` | Music border around the cover: band lengths and volumes from HID report 7, the 100 ms average, 100 ms hold and 0.5 s fall the ring shows, the `vis` command and its stream and ring counters ([screens.md](screens.md)); the flush task draws the ring |
-| `pcwarn` | PC usage warnings: 2 s averages against limits saved in NVS |
-| `pc_state`, `pc_going` | PC power state from USB events; restart/update detection; status LED |
-| `optos`, `power`, `wol` | Door presses and the reset pulse; power and screenshot requests to the PC helper (`!power`, `!shot`), with the HID System Control fallback; wake (USB remote wakeup and Wake-on-LAN: 3 bursts to ports 9 and 7, MAC learned from the PC helper) |
-| `night` | Night mode and low power mode ([power-and-night.md](power-and-night.md)) |
-| `presence` | Desk presence rules on PcHwCtl's camera check (`!pres`, `pc.present`): day displays-off, away, intruder alert ([power-and-night.md](power-and-night.md)) |
-| `hwctl`, `aictl`, `monctl` | `!hw`, `!ai` and `!mon` relays through the PC helper: case RGB, fans and GPU tuning (PcHwCtl), the local AI stack (LocalAIHost), monitors (PcHwCtl) |
-| `weather`, `nowcast`, `owm`, `tomorrow`, `radar`, `cyclone`, `owntracks`, `pushover` | Open-Meteo forecast and AQI, rain nowcast and warnings, OpenWeather One Call 4.0 minute-by-minute rain and alerts, Tomorrow.io minute rain, RainViewer radar, GDACS typhoon tracking, phone location over MQTT, Pushover copies of the PC and weather announcements ([weather.md](weather.md)) |
-| `board_time` | Wall clock: SNTP over Wi-Fi, else the time the PC sends |
-| `net`, `discord` | Wi-Fi (TX power capped, self-healing rejoin), mDNS, HTTP server (`/layout`, `/bench` GET down / POST up); Discord bot with an `/actions` panel and a standing #control panel ([discord.md](discord.md)) |
-| `gif_store` | GIFs in their own flash partition (`gifs.bin`, from `scripts/gif_pack.py`), played in random cycles from a played list: palette frames, each storing only its dirty rects, predicted from the frame before by shifted blocks, kept LZ4-compressed in flash and decoded as they play |
-| `commands`, `console`, `usb`, `host_uart`, `log` | The text command set ([console.md](console.md)) and the answer to the helper's `@auth` link challenge; USB CDC, CH343 UART (3 Mbaud), WinUSB bulk and vendor-HID transports; the log fan-out (UART, CDC, Discord #logging) |
-| `sys`, `bench` | Reset reason and core dump summary at boot, brownout settle, PSRAM ECC log; `bench` tests |
-
-### Tasks
-
-| Task | Core | Stack | Does |
-|---|---|---|---|
-| main | 1 | 10 KB | Draws the faces; console, USB, power, night and the rest of the main loop (20 s task watchdog) |
-| `flush` | 0 | 4 KB | Diffs each canvas against the glass, sends the dirty rectangles; owns the music border: pushes it every 33 ms as 4 strips (~11 KB a frame), also between diff bands, GIF rects and push chunks of a long flush |
-| `gifdec` | 1 | 3 KB | Decodes each GIF frame's rects from flash into the panel's buffers, then hands it to `flush`, which packs them to RGB444 as it sends (priority 2, above main: about 26-30% of core 1 for a 20 fps GIF) |
-| `led` | 0 | 2 KB | Status LED patterns |
-| `discord` | 0 | 10 KB | Discord gateway and REST |
-| `weather` | 0 | 9 KB | Open-Meteo, OpenWeather, Tomorrow.io, RainViewer, GDACS; the Pushover queue |
-| TinyUSB | 0 | 4 KB | USB device stack: CDC, HID and WinUSB receive with backpressure, USB events |
-
-### ESP-IDF configuration
-
-`firmware/sdkconfig.defaults` holds the board's ESP-IDF choices: 240 MHz,
-16 MB QIO flash, octal PSRAM at 40 MHz with ECC (below), Wi-Fi, lwIP and the
-VFS select tables kept in internal RAM, a 20 s task watchdog that panics, ELF
-core dumps to flash, and the console on the CH343 UART at 3 Mbaud. The
-partition table (`firmware/partitions.csv`) has one 6.9 MB factory app slot,
-a 1 MB FAT partition (`/ffat`: layout, pinned text), an 8 MB `gifs` partition
-for the GIF pack and a 64 KB core dump partition. There is no OTA: firmware goes
-over USB (`idf_flash.py`). Moving `/ffat` reformats it.

@@ -1,10 +1,10 @@
 # Build and flash
 
-Both firmwares need a `firmware/main/settings.h` ([settings.md](settings.md)).
+The firmware needs a `firmware-rs/settings/settings.h` ([settings.md](settings.md)).
 The PC helper is built and installed separately ([helper.md](helper.md)). The
 PCB build chain is in [hardware.md](hardware.md#building-the-pcb).
 
-## Rust firmware
+## Firmware
 
 ```bash
 python scripts/fw_rs.py test     # the crates that need no hardware, on the PC
@@ -17,12 +17,14 @@ USB is the only way to update the board (there is no OTA). `flash` stops the
 PC stats service, restarts the board into its ROM with a 1200-baud touch on
 COM12, writes the app and starts the service again. It tries three times. It
 writes nothing but the app, so the GIF pack and the saved settings stay. After
-changing the GIFs, run `idf_flash.py` once for the pack, then
-`fw_rs.py flash` again.
+changing the GIFs, add `--gifs`.
+
+A new board needs `python scripts/fw_rs.py flash --full` once: it also writes the
+bootloader, the partition table (`firmware-rs/partitions.csv`) and the GIF pack.
 
 A changed `settings.h` rebuilds by itself.
 
-### What the Rust build needs
+### What the build needs
 
 - Rust 1.101.0 for the PC crates and the `esp` toolchain (1.100.0) for the
   board, both through rustup.
@@ -32,58 +34,6 @@ A changed `settings.h` rebuilds by itself.
   ECC that upstream has not merged. To make it again, clone esp-hal, check out
   commit `019c337` and run `git am` on
   `firmware-rs/patches/0001-Support-PSRAM-ECC-on-the-ESP32-S3.patch`.
-
-## Back to the C++ firmware
-
-```bash
-python scripts/idf_flash.py --no-build
-```
-
-This writes the last C++ build. Leave `--no-build` out to build it first.
-`python scripts/fw_rs.py flash` returns to Rust.
-
-| | After a switch, either way |
-|---|---|
-| Saved settings: views, faces, brightness, night mode, home, limits | Kept |
-| GIF pack | Kept |
-| `layout.json` | Lost, upload it again with `layout_upload.py` |
-| Saved text images | Lost, the PC renders them again |
-
-The last two are in the `ffat` partition, which the two firmwares format
-differently.
-
-## C++ firmware
-
-It needs ESP-IDF 5.5.6 (`firmware/idf.cmd` expects it in
-`C:\Espressif\frameworks\esp-idf-v5.5.6`).
-
-```bash
-firmware/idf.cmd build
-python scripts/idf_flash.py --no-build
-```
-
-`idf_flash.py` stops the PC stats service (asking for elevation only when it
-is not already stopped), reboots the board into the ROM
-with a 1200-baud touch on the app's CDC port (`--port`, default COM12),
-flashes over the ROM's USB-Serial-JTAG port and starts the service again.
-It writes only what changed: esptool's `verify_flash` compares the board's
-MD5 of each image in `build/flasher_args.json` (bootloader, partition table,
-app, GIF pack) first, then `write_flash` gets the ones that differ, so a code
-change writes the 1.8 MB app in about 20 s and leaves the 6 MB GIF pack
-(about 80 s) alone. Nothing changed: it just restarts the board. `--full`
-writes everything (`idf.py flash`), as does a failed MD5 check.
-`--idf coredump-info` runs any other `idf.py` action on that port instead.
-It needs pyserial: run it with ESP-IDF's own Python
-(`C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe`).
-
-### C++ build details
-
-The build compiles only the ESP-IDF components `main` needs (`MINIMAL_BUILD`).
-`idf.cmd` caches what ESP-IDF's `export.bat` sets in
-`%LOCALAPPDATA%\esp-idf-env\` (it saves about 3.5 s per call); delete that folder
-after reinstalling or moving ESP-IDF. ESP-IDF itself carries local patches,
-listed in [firmware/idf_patches](../firmware/idf_patches/README.md); apply
-them again after a reinstall.
 
 ## Screenshots
 
@@ -101,21 +51,20 @@ cover art, in place of the made-up one.
 ## Changing the GIFs
 
 The GIFs have their own 8 MB `gifs` partition. Their sources are in
-`firmware/gifs/`, and `firmware/gifs/gifs.json` lists them (`every` keeps
+`firmware-rs/gifs/`, and `firmware-rs/gifs/gifs.json` lists them (`every` keeps
 every Nth frame, up to 16 GIFs and 768 frames in all; the partition is the
 real limit, about 15 KB a frame). The board plays them in random cycles:
 it keeps a list of what played, so every GIF comes once a cycle, and a GIF stays
 away for at least half the GIFs when a new cycle starts. After changing either, regenerate the
-pack and flash it with `python scripts/fw_rs.py flash --gifs`. Plain `fw_rs.py flash` and
-`app-flash` do not write it. For the C++ firmware use `idf_flash.py`, which sees that the
-pack changed; both firmwares read the same pack:
+pack and flash it with `python scripts/fw_rs.py flash --gifs`. Plain `fw_rs.py flash`
+does not write it:
 
 ```bash
 python scripts/gif_pack.py
 ```
 
 It needs numpy, Pillow and lz4 (`pip install lz4`). It writes
-`firmware/main/gifs.bin` (committed) and prints the pack size, the size of
+`firmware-rs/gifs/gifs.bin` (committed) and prints the pack size, the size of
 the frames once decoded, how much of the screen their rects cover and the
 colour error of each palette. The board keeps the frames LZ4-compressed in
 flash and decodes each as it plays, 13-15 ms of core 1 a frame.
@@ -169,7 +118,7 @@ RIFE models from FluidFrames, which only give the midpoint of two frames:
 | Script | Does |
 |---|---|
 | `python scripts/layout_upload.py FILE.json [--port COMn \| --host <name>.local]` | Checks a dashboard layout and uploads it over the console or HTTP `PUT /layout` ([layouts.md](layouts.md)) |
-| `python scripts/make_vlw.py FONT.otf SIZE NAME OUT.cpp` | Turns a font into a LovyanGFX VLW array for `firmware/main/font_*.cpp` (the Rust firmware reads `firmware-rs/gfx/fonts/*.vlw`) |
+| `python scripts/make_vlw.py FONT.otf SIZE OUT.vlw` | Turns a font into a VLW file for `firmware-rs/gfx/fonts/` |
 | `python scripts/check_pins.py` | Checks the `PIN_*` settings against `pcb/main.ato` |
 | `python scripts/settings_doc.py` | Regenerates [settings-reference.md](settings-reference.md) |
 
@@ -180,4 +129,4 @@ and [Scripts.md](../Scripts.md).
 
 CI ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) runs
 `scripts/check_pins.py` and lints the scripts with pyflakes on every push and
-pull request. Neither firmware is built in CI yet.
+pull request. The firmware is not built in CI yet.

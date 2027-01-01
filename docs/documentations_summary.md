@@ -2,13 +2,18 @@
 
 Every Markdown doc in this repo, grouped by area. For how the board, the
 helper, PcHwCtl, LocalAIHost and the Discord Agent Bridge fit together across repos, see the system
-design doc `E:\System Architecture Documentation\ESP32 PC Control System\ESP32-PC-Control-System.md`
-(and its agent copy `ESP32-PC-Control-System.agents.md` in the same folder).
-Third-party READMEs under `firmware/components/lovyangfx/` and
-`firmware/vendor/esp_tinyusb/`, and the other files under
-`firmware-rs/vendor/mbedtls-rs/`, are upstream files and are not listed.
+design docs in `E:\System Architecture Documentation\[Mega Project] PC Smart Control\`:
+`ESP32 PC Controller\ESP32-PC-Controller.agents.md` for this project and `Central Linking Docs.md` for
+the links between projects.
+The other files under `firmware-rs/vendor/mbedtls-rs/` are upstream files and
+are not listed.
 
 ## Overview
+
+- [central-linking.md](central-linking.md): how the ESP32 board and the four
+  companion projects connect: overview diagram, pipes and verbs, Discord,
+  build-time links, ports. A redacted copy of the private
+  `Central Linking Docs.md`: no local folders, accounts or access rules.
 
 - [README.md](../README.md): what the project is (an ESP32-S3 carrier board
   inside the PC case plus a Windows helper), what it does (three status
@@ -32,16 +37,14 @@ Third-party READMEs under `firmware/components/lovyangfx/` and
   on the wire, SPI budget, two cores), door and reset outputs, PC power state,
   brownout settle, status LED patterns, threads, memory, saved data, crash and
   hang reports, known limits, and the PSRAM hardening story (40 MHz with ECC
-  since 2026-10-28). Last section: the C++ fallback (`firmware/`) with its
-  modules, tasks, ESP-IDF configuration and partition table.
+  since 2026-10-28).
 - [firmware-rs/PORTING.md](../firmware-rs/PORTING.md): rules for working on the
   Rust firmware: layout, where code runs, crate boundaries, tests, build, and
   what never to do.
 - [firmware-rs/vendor/mbedtls-rs/PATCHES.md](../firmware-rs/vendor/mbedtls-rs/PATCHES.md):
   the one local change to the vendored TLS library (root certificates stay in flash).
 - [console.md](console.md): every console command (UART, USB CDC, also
-  reachable from Discord) with its arguments and effect, and where the Rust
-  and C++ firmwares differ.
+  reachable from Discord) with its arguments and effect.
 - [discord.md](discord.md): the board's own Discord bot: the four channels and
   their keys, Pushover copies and priorities, the control panel's eight tabs
   and their controls, confirm prompts and refresh timing, and the screenshot
@@ -73,14 +76,9 @@ Third-party READMEs under `firmware/components/lovyangfx/` and
   FAT, NVS, task stacks, SPI and GIF frame rates, USB and Wi-Fi throughput)
   the Rust firmware against the C++ one, and the dated optimisation passes behind them.
 - [recovery-and-physical-access.md](recovery-and-physical-access.md): how to
-  recover the board once it is sealed in the case (reflash over USB, back to
-  the C++ firmware if needed; PSU
+  recover the board once it is sealed in the case (reflash over USB; PSU
   switch power cycle for a chip stuck in the ROM bootloader) and why no
   hardware recovery lines were added.
-- [firmware/idf_patches/README.md](../firmware/idf_patches/README.md): the
-  local ESP-IDF 5.5.6 and TinyUSB patches (SPI bus lock race, Xtensa LCOUNT,
-  TinyUSB RX pending, ldgen dedupe), why each exists, and how to apply and
-  check them after an ESP-IDF reinstall.
 
 ## PC helper
 
@@ -101,22 +99,20 @@ Third-party READMEs under `firmware/components/lovyangfx/` and
 ## Build, flash and scripts
 
 - [build-and-flash.md](build-and-flash.md): building, testing and flashing the
-  Rust firmware with `scripts/fw_rs.py` and what that build needs, going back to
-  the C++ firmware and what a switch keeps, the C++ build (`firmware/idf.cmd`,
-  MINIMAL_BUILD, env cache) and `scripts/idf_flash.py` (changed regions only,
-  no OTA), panel and README screenshots, changing the GIF pack (`gifs.json`
+  Rust firmware with `scripts/fw_rs.py`, setting up a new board, what that
+  build needs (no OTA), panel and README screenshots, changing the GIF pack (`gifs.json`
   options, per-GIF provenance), other upload scripts and CI.
 - [scripts/README.md](../scripts/README.md): every script in `scripts/`: the
   KiCad/atopile PCB build chain step by step with its tool paths
   (`board_config.py`), plus the firmware tools (`check_pins.py`,
-  `fw_rs.py`, `gif_pack.py`, `idf_flash.py`, `layout_upload.py`, `make_vlw.py`,
+  `fw_rs.py`, `gif_pack.py`, `layout_upload.py`, `make_vlw.py`,
   `panel_shot.py`, `readme_shots.py`, `settings_doc.py`).
 - [Scripts.md](../Scripts.md): a short index of the same scripts, a few
   lines each, with usage and path.
 
 ## Settings
 
-- [settings.md](settings.md): the single `firmware/main/settings.h` file
+- [settings.md](settings.md): the single `firmware-rs/settings/settings.h` file
   (template `settings_example.h`, defaults in `settings_or_example.h`), how
   the helper's `HOST_*` keys become C# constants, which `HOST_*` keys are
   live, and the table of secret key names.
