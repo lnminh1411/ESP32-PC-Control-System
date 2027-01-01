@@ -2537,6 +2537,9 @@ partial class PcStats : ServiceBase {
     if (args.Length == 3 && args[0] == "--user") { AgyQuota.RunUser(args[1], args[2]); return; }
     if (args.Length == 1 && args[0] == "--agy-once") { AgyQuota.RunOnceTest(); return; }
     if (args.Length == 1 && args[0] == "--media") { AgyQuota.RunMediaTest(); return; }
+    if (args.Length == 1 && args[0] == "--titles") { AgyQuota.RunTitlesTest(); return; }
+    if (args.Length == 1 && args[0] == "--private") { AgyQuota.RunPrivateTest(); return; }
+    if (args.Length == 1 && args[0] == "--faults") { AgyQuota.UseParentConsole(); RunFaultTest(); return; }
     if (args.Length == 1 && args[0] == "--agy-usage") {
       AgyUsage.Window w, f;
       bool ok = AgyUsage.Read(out w, out f);
@@ -2598,6 +2601,7 @@ partial class PcStats : ServiceBase {
     catch (Exception ex) { Log("service: High priority refused: " + ex.Message); }
     worker = new Thread(Run) { IsBackground = true, Name = "pcstats" };
     worker.Start();
+    new Thread(WatchFaults) { IsBackground = true, Name = "crash_log" }.Start();
     StartUserHalf();
     StartVisTx();
   }
@@ -3942,6 +3946,11 @@ partial class PcStats : ServiceBase {
         if (heavy >= 0) {
           tokens.Add("pc.heavy=" + heavy);
           texts.Add(new KeyValuePair<string, string>("pc.heavy_by", heavyBy));
+        }
+        var fault = newestFault;   // the Windows crash logs (Faults.cs)
+        if (fault != null) {
+          texts.Add(new KeyValuePair<string, string>("pc.fault", fault.Item1));
+          texts.Add(new KeyValuePair<string, string>("pc.fault_at", fault.Item2));
         }
         PresText(texts);   // the last desk check (Presence.cs)
         // hibernation on or off (PcHwCtl `power caps`, Night.cs): the board hides Hibernate when off

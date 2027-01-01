@@ -158,6 +158,9 @@ fn start_network(spawner: Spawner, radio: WIFI<'static>) {
     spawner.spawn(http::rest(net).unwrap());
     spawner.spawn(http::errands(net).unwrap());
     spawner.spawn(http::wake_calls(net).unwrap());
+    if !settings::ANTHROPIC_API_KEY.is_empty() {
+        spawner.spawn(http::claude(net).unwrap());
+    }
     spawner.spawn(http::phone_location(net).unwrap());
     spawner.spawn(http::web_server(net).unwrap());
     spawner.spawn(http::local_name(net).unwrap());

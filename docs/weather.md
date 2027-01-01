@@ -150,7 +150,7 @@ The firmware dynamically balances Home and Phone nowcasting:
     `WEATHER_ALERT_PRIO`. Home's warnings still post, at Pushover priority -1 (quiet),
     until the phone is back within 1 km; then home's warnings take over again, and a home
     warning still out is posted once more, ringing.
-  - The 2-hourly update (section 10) is for the phone's place too.
+  - The daily post (section 10) is for the phone's place too.
 - **Fix age**: a phone fix counts for 12 h (`OWNTRACKS_MAX_AGE_S`). OpenWeather (section
   11b), the radar (11c) and Tomorrow.io (11d) follow the phone on the same rule.
 
@@ -309,13 +309,12 @@ tropical cyclone with its JTWC track and forecast:
 
 ## 10. Weather Updates
 
-Every 2 h from 04:00 to 20:00 local (`WEATHER_SUMMARY_FIRST_HOUR`,
-`WEATHER_SUMMARY_LAST_HOUR`), `Currently in <place> | HH:MM` goes to
-#weather-announcement: temperature, today's range, conditions, wind, AQI, rain status and
-any tracked typhoon. While the phone is away (section 6) one extra Open-Meteo call gets
-the weather at its location instead: `Currently where you are (N km from home) | HH:MM`.
-The 04:00 one (`WEATHER_MORNING_HOUR`) adds the 3-day forecast. The posted slot is kept in NVS
-(`upd_slot`) so a reboot in the same hour doesn't repeat it.
+Once a day at 06:00 local (`WEATHER_DAY_HOUR`), one post for the whole day goes to
+#weather-announcement: temperature, today's range, conditions, wind, AQI, the hours rain
+is expected, the 3-day forecast and any tracked typhoon. A board that was off at 06:00
+still posts it up to 5 h late. While the phone is away (section 6) one extra Open-Meteo call gets
+the weather at its location instead. The posted slot is kept in NVS
+(`upd_slot`) so a reboot doesn't repeat it.
 
 ---
 

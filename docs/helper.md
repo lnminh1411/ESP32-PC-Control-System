@@ -54,6 +54,19 @@ processes:
   sign-in in Credential Manager the read is paused (starting agy then opens
   a Google sign-in page each time) and `agy.err=signed_out` goes to the
   board; it resumes within a minute of signing in.
+- **Songs for the assistant:** `media.share` is 1 when the song may be sent to
+  Claude: it plays in Spotify, or in Brave while no Brave window is private.
+  The helper reads Brave's profile button to tell; if it can't, the answer
+  is no.
+- **Crashes:** new program crashes and hangs, hardware errors and display
+  driver resets in the Windows event log go to the board as `pc.fault`.
+- **Playlist:** `media.list` names the playlist or album Spotify plays from.
+  The id comes from Spotify's own `list_player_play_request` file and the name
+  from the matching link in its window. If the window doesn't show it, the
+  helper asks Spotify's public oEmbed page, which knows public lists only.
+- **Window titles:** `pc.win` is the title of the window in front. It is empty
+  for a private window in a Chromium browser, for any other browser, and for
+  password managers. Spotify counts as just "Spotify".
 - **Pushover from the PC:** `pchwctl push "<title>" "<content>"` comes in on
   PcHwCtl's sensor feed as `!push <base64 title> <base64 content>`; the
   helper sends it to the board as its console command `push "..." "..."`

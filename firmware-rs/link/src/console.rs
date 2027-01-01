@@ -12,7 +12,7 @@ const VIEWS: [&str; 8] = ["pc", "media", "ai", "gif", "status", "stats", "metric
 const FACES: [&str; 10] = ["auto", "pc", "gif", "restart", "update", "media", "weather", "ai", "localai", "clock"];
 const GOINGS: [&str; 6] = ["restart", "shutdown", "update_restart", "update_shutdown", "sleep", "clear"];
 
-const COMMANDS: [(&str, &str); 33] = [
+const COMMANDS: [(&str, &str); 34] = [
     ("help", ""),
     ("status", ""),
     ("view", "<1|2|3> <pc|media|ai|gif|status|stats|metrics|dash>"),
@@ -46,6 +46,7 @@ const COMMANDS: [(&str, &str); 33] = [
     ("shot", "<1|2|3>  (panel screenshot, base64 on CDC)"),
     ("weather", "<show|refresh|demo [rain|typhoon]|clear|storms>"),
     ("discord", "  (connect to Discord again now)"),
+    ("claude", "[now | chat | allow | watch | songs | windows | notes | note <fact|log|owner|pc|system|remove> <text>]  (the assistant: state; look at the PC now; may it act on its own; what it knows)"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +97,7 @@ pub enum Action<'a> {
     Shot { panel: u8 },
     Weather(&'a str),
     Discord,
+    Claude(&'a str),
 }
 
 fn within<T: core::str::FromStr + PartialOrd>(text: Option<&str>, low: T, high: T) -> Option<T> {
@@ -234,6 +236,7 @@ pub fn parse(line: &str) -> Option<Result<Action<'_>, String>> {
         "shot" => (panel.map(|panel| Action::Shot { panel }), "<1|2|3>"),
         "weather" => (Some(Action::Weather(rest)), ""),
         "discord" => (Some(Action::Discord), ""),
+        "claude" => (one_of(&["", "now", "chat", "allow", "watch", "songs", "windows", "notes", "note"], Some(a1.unwrap_or(""))).map(|_| Action::Claude(rest)), "[now | chat | allow | watch | songs | windows | notes | note <kind> <text>]"),
         _ => return Some(Err(format!("unknown command '{name}' (try help)"))),
     };
     Some(action.ok_or_else(|| format!("{name}: usage {name} {usage}")))

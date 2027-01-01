@@ -30,4 +30,5 @@ are the same in both firmwares except where the table says so.
 | `layout <show\|reload\|default\|begin\|data <b64>\|end>` | Dashboard layouts |
 | `weather <show\|refresh\|demo [rain\|typhoon]\|clear\|storms\|home <lat>,<lon> [name]\|test-alert\|owm-check\|end-reset>` | Weather: state, refetch, 5-min demo, home place, a test alert, an OpenWeather merge test, reset the rain-end accuracy stats |
 | `bench [all\|usage\|cpu\|mem\|flash\|spi\|faces\|usb <KB>\|psram [MB]]` | Memory use and stacks, speed tests, PSRAM stress. `faces` (Rust only) times the drawing of six faces, the median of 15 draws each. `all` leaves out `usb` and `psram` |
+| `claude [now \| chat \| allow \| watch \| songs \| windows \| notes \| note <kind> <text>]` | The assistant ([assistant.md](assistant.md)): state, spend today, next look and check-in. `now`: look right away; `chat`: a check-in right away; `songs`, `windows`, `notes`: what it knows, on this console only; `note <owner\|pc\|system\|fact\|log\|remove> <text>`: change the notes; `allow`: it may sleep, hibernate and reset by itself; `watch`: only report what it would have done |
 | `socks` | Free internal RAM and PSRAM. |

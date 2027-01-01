@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $main = Join-Path $PSScriptRoot '..\..\firmware-rs\settings'
 $defaults = Join-Path $main 'settings_or_example.h'
 $settings = Join-Path $main 'settings.h'
-if (-not (Test-Path $settings)) { $settings = Join-Path $main 'settings_example.h' }
+if (-not (Test-Path -LiteralPath $settings)) { $settings = Join-Path $main 'settings_example.h' }
 
 # #define HOST_NAME value   // comment   (value: a "C string", a number, true/false)
 # Besides HOST_*, the two secrets the helper itself needs, under its own names:
@@ -42,7 +42,7 @@ $out.Add('}')
 $target = Join-Path $PSScriptRoot 'Settings.g.cs'
 $text = ($out -join "`r`n") + "`r`n"
 # rewrite only on change, so an unchanged settings.h doesn't force a recompile
-if (-not (Test-Path $target) -or [IO.File]::ReadAllText($target) -ne $text) {
+if (-not (Test-Path -LiteralPath $target) -or [IO.File]::ReadAllText($target) -ne $text) {
   [IO.File]::WriteAllText($target, $text, (New-Object System.Text.UTF8Encoding($false)))
 }
 Write-Host "settings: $($values.Count) HOST_* keys from $(Split-Path $settings -Leaf)"

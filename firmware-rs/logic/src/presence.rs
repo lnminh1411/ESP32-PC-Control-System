@@ -469,6 +469,10 @@ impl Rules {
         self.presence.away
     }
 
+    pub fn is_desk_empty(&self, now: u64) -> bool {
+        self.presence.nobody(now)
+    }
+
     pub fn is_afk(&self) -> bool {
         self.presence.afk
     }

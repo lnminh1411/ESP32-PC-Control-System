@@ -45,13 +45,18 @@ are not listed.
   the one local change to the vendored TLS library (root certificates stay in flash).
 - [console.md](console.md): every console command (UART, USB CDC, also
   reachable from Discord) with its arguments and effect.
-- [discord.md](discord.md): the board's own Discord bot: the four channels and
+- [discord.md](discord.md): the board's own Discord bot: the five channels and
   their keys, Pushover copies and priorities, the control panel's eight tabs
   and their controls, confirm prompts and refresh timing, and the screenshot
   flow (board -> helper -> PcHwCtl, webhook never on USB) with its setup,
   and the Agent Bridge channels (sharing the bot token with the PC's
   Discord Agent Bridge: what the board leaves alone, intents, PC-off and
   bridge-unreachable notices with the `auto-delete 300s` footer).
+- [assistant.md](assistant.md): Claude Haiku 5.5 on the board: how to turn it
+  on, check-ins, worded announcements, crash reports, what it may do by
+  itself and the trial week, frozen PC detection, the notes, songs and window titles
+  in the board's flash, posting as another bot,
+  cost and the daily limit.
 - [power-and-night.md](power-and-night.md): power control paths (wake by USB
   and Wake-on-LAN, power actions through PcHwCtl, HID fallback, reset opto),
   BIOS/Windows prerequisites, night mode, low power mode, the guards against
@@ -61,7 +66,7 @@ are not listed.
 - [weather.md](weather.md): the weather engine: home and phone location
   (OwnTracks over MQTT, EMQX setup), Pushover setup, home/phone engine
   merging, the 17-point Open-Meteo nowcast, rain tiers and warnings, rain-end
-  estimates, GDACS typhoon tracking, 2-hourly updates, call budgets,
+  estimates, GDACS typhoon tracking, the daily post, call budgets,
   OpenWeather One Call 4.0, RainViewer radar, Tomorrow.io and the `weather`
   console commands.
 - [layouts.md](layouts.md): the JSON dashboard engine (`dash` view): schema,

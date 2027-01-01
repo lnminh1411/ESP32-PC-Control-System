@@ -16,7 +16,7 @@ use log::info;
 use net::join::Watch;
 use static_cell::StaticCell;
 
-const SOCKETS: usize = 12;
+const SOCKETS: usize = 14;
 const STUCK: Duration = Duration::from_secs(60);
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 const ONLINE_LOOK_EVERY: Duration = Duration::from_millis(250);

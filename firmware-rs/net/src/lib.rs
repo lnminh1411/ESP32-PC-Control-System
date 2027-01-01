@@ -4,15 +4,21 @@
 
 extern crate alloc;
 
+pub mod assistant;
 pub mod bot;
+pub mod claude;
 pub mod clock;
+pub mod diary;
+pub mod freeze;
 pub mod gateway;
 pub mod http;
 pub mod join;
 pub mod mqtt;
+pub mod notebook;
 pub mod owntracks;
 pub mod panel;
 pub mod pushover;
+pub mod trend;
 pub mod web;
 pub mod wol;
 pub mod ws;

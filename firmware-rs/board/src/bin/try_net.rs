@@ -88,6 +88,7 @@ fn world<'a>(clock: &Clock, ip: &'a str) -> World<'a> {
         internal_free: esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::Internal.into()),
         psram_free: esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::External.into()),
         reset_reason: "try-out",
+        around: net::assistant::Around::default(),
     }
 }
 
@@ -183,7 +184,8 @@ async fn main(spawner: Spawner) {
                 }
                 Action::Log(line) | Action::LogToConsole(line) => info!("{line}"),
                 Action::Push(push) => info!("would push \"{}\"", push.title),
-                Action::SaveControlPanel { .. } | Action::SaveTuneAlerted(_) => {}
+                Action::Probe => bot.assistant.probed(None, world.now_ms),
+                Action::SaveControlPanel { .. } | Action::SaveTuneAlerted(_) | Action::SaveAssistant(_) | Action::SaveFile { .. } | Action::ShowLine(_) => {}
             }
         }
         if let Some(request) = bot.next_request(world.now_ms) {

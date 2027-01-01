@@ -44,7 +44,8 @@ feature is off.
 |---|---|
 | `WIFI_SSID`, `WIFI_PASS` | Wi-Fi (2.4 GHz) |
 | `DISCORD_TOKEN`, `DISCORD_APP_ID`, `DISCORD_GUILD_ID`, `DISCORD_OWNER_ID` | The Discord bot ([discord.md](discord.md)). Create an application and a bot at discord.com/developers, invite it with the `bot` and `applications.commands` scopes; the owner id is your own user id |
-| `DISCORD_CH_PC`, `DISCORD_CH_WEATHER`, `DISCORD_CH_LOG`, `DISCORD_CH_CONTROL` | Channel ids |
+| `DISCORD_CH_PC`, `DISCORD_CH_WEATHER`, `DISCORD_CH_LOG`, `DISCORD_CH_CONTROL`, `DISCORD_CH_CHECKINS` | Channel ids (empty `DISCORD_CH_CHECKINS`: check-ins go to the PC channel) |
+| `DISCORD_CHECKINS_TOKEN` | Secret token of another bot that posts the assistant's messages (empty: the board's own bot) |
 | `DISCORD_CH_CLAUDE`, `DISCORD_CH_AGY` | The PC's Discord Agent Bridge channels (Claude CLI, agy); the board posts "PC is off" / "Agent bridge unreachable" there ([discord.md](discord.md#agent-bridge-channels)). Empty = off. The bridge reads these and the four bot keys above from `settings.h` itself, so keep the `#define KEY "value"` form |
 | `DISCORD_CH_ACT`, `ACT_KEY` | Watch-button relay: webhook messages `!act <name> <ACT_KEY>` in that channel run an action ([discord.md](discord.md#watch-buttons-act-relay)). Both set = on; needs Message Content intent and Manage Messages in the channel |
 | `DISCORD_SHOT_WEBHOOK` | The Screenshot button's webhook. Compiled into both, but the board only checks it is set (empty = button off); the helper passes it to PcHwCtl, so it never crosses USB |
@@ -57,10 +58,11 @@ feature is off.
 | `WEATHER_HOME` | Home place, `lat,lon[,name]`, applied at boot |
 | `OWM_API_KEY` | OpenWeather One Call 4.0 |
 | `TOMORROW_API_KEY` | Tomorrow.io minutely rain |
+| `ANTHROPIC_API_KEY` | The assistant ([assistant.md](assistant.md)). Use a key of its own with a monthly limit |
 
 ## Every other key
 
-[settings-reference.md](settings-reference.md) lists the other 202 keys with
+[settings-reference.md](settings-reference.md) lists the other 219 keys with
 their defaults and notes, one table per topic. It is generated from
 `settings_or_example.h` by `python scripts/settings_doc.py`; run it again after
 adding a setting.

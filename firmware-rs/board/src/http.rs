@@ -36,10 +36,14 @@ use net::{
 const WAIT: Duration = Duration::from_secs(10);
 const RX: usize = 8 * 1024;
 const TX: usize = 4 * 1024;
+const SEND_PIECE: usize = 32 * 1024;
+const BIG_TX: usize = 32 * 1024;
 const SERVER_TX: usize = 8 * 1024;
 const PIECE: usize = 2 * 1024;
 const REST_MAX: usize = 8 * 1024;
 const REST_IDLE: Duration = Duration::from_secs(60);
+const CLAUDE_MAX: usize = 16 * 1024;
+const CLAUDE_WAIT: Duration = Duration::from_secs(40);
 const REDIRECTS: usize = 3;
 const WAKE_LIFE: Duration = Duration::from_secs(5);
 const MQTT_RETRY: Duration = Duration::from_secs(10);
@@ -99,6 +103,8 @@ pub struct Errand {
 }
 pub static ERRANDS: Pipe<Errand, 1> = Channel::new();
 pub static ERRAND_REPLIES: Pipe<Result<Reply, Error>, 1> = Channel::new();
+pub static CLAUDE_JOBS: Pipe<Request, 1> = Channel::new();
+pub static CLAUDE_REPLIES: Pipe<Result<Reply, Error>, 1> = Channel::new();
 
 pub struct WakeCall {
     pub id: u32,
@@ -205,7 +211,10 @@ async fn end<'b>(mut session: Session<'b, TcpSocket<'b>>) {
 async fn exchange(io: &mut (impl Read + Write), request: &Request, max_body: usize, wait: Duration) -> Result<Reply, Error> {
     let mut message = request.head();
     message.push_str(&request.body);
-    send(io, message.as_bytes()).await?;
+    for piece in message.as_bytes().chunks(SEND_PIECE) {
+        send(io, piece).await?;
+    }
+    drop(message);
     let mut reader = Reader::new(max_body);
     let mut piece = vec![0; PIECE];
     loop {
@@ -221,7 +230,8 @@ async fn exchange(io: &mut (impl Read + Write), request: &Request, max_body: usi
 }
 
 pub async fn fetch(net: Net, request: &Request, max_body: usize, wait: Duration) -> Result<Reply, Error> {
-    let mut buffers = Buffers::new();
+    let tx = if request.body.len() > SEND_PIECE { BIG_TX } else { TX };
+    let mut buffers = Buffers { tx: vec![0; tx], ..Buffers::new() };
     let mut moved: Option<Request> = None;
     for _ in 0..=REDIRECTS {
         let request = moved.as_ref().unwrap_or(request);
@@ -288,6 +298,14 @@ pub async fn errands(net: Net) -> ! {
     loop {
         let Errand { request, max_body, wait } = ERRANDS.receive().await;
         ERRAND_REPLIES.send(fetch(net, &request, max_body, wait).await).await;
+    }
+}
+
+#[embassy_executor::task]
+pub async fn claude(net: Net) -> ! {
+    loop {
+        let request = CLAUDE_JOBS.receive().await;
+        CLAUDE_REPLIES.send(fetch(net, &request, CLAUDE_MAX, CLAUDE_WAIT).await).await;
     }
 }
 

@@ -279,6 +279,14 @@ impl Display {
         self.mapped
     }
 
+    pub fn save_file(&mut self, name: &str, data: &[u8]) -> bool {
+        self.files.as_mut().is_some_and(|f| f.write(name, data))
+    }
+
+    pub fn read_text(&mut self, name: &str) -> String {
+        self.files.as_mut().and_then(|f| f.read(name)).and_then(|data| String::from_utf8(data).ok()).unwrap_or_default()
+    }
+
     pub fn files_used(&self) -> Option<(usize, usize)> {
         self.files.as_ref().map(Files::used)
     }

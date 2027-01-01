@@ -134,6 +134,7 @@ static partial class AgyQuota {
           "pc.in_press=" + inPress.ToString(CultureInfo.InvariantCulture),
           "pc.fg_full=" + (full ? "1" : "0"),
           "pc.fg_exe=" + fgExe,
+          "pc.win=" + FrontTitle(),
         });
       }
       Thread.Sleep(1000);

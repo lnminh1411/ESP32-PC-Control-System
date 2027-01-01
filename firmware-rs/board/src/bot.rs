@@ -9,6 +9,7 @@ use embassy_time::Duration;
 use esp_hal::rng::Rng;
 use logic::{Actions, Saved as _, Surroundings, Value};
 use net::{
+    assistant::{Around, Assistant},
     bot::{Action, Bot, Command, Peer, Saved},
     gateway::IDS,
     http::Request,
@@ -54,6 +55,7 @@ pub fn load(store: &mut Store) -> Bot {
             control_channel: store.str("discord", "ctl_ch").unwrap_or_default(),
             control_message: store.str("discord", "ctl_msg").unwrap_or_default(),
             tune_alerted: store.u8("tune", "alerted").is_some_and(|v| v != 0),
+            assistant: Assistant::load(settings::ANTHROPIC_API_KEY, &store.str("assist", "state").unwrap_or_default()),
         },
     )
 }
@@ -72,9 +74,17 @@ impl App {
         }
     }
 
-    fn with_bot<R>(&mut self, act: impl FnOnce(&mut Bot, &World) -> R) -> R {
+    pub fn with_bot<R>(&mut self, act: impl FnOnce(&mut Bot, &World) -> R) -> R {
         let now = now_ms();
-        let (night_status, presence_status) = self.rule(|rules, i, _| (rules.night_status(i), rules.presence_status(i)));
+        let (night_status, presence_status, blocks_sleep) =
+            self.rule(|rules, i, _| (rules.night_status(i), rules.presence_status(i), rules.sleep_hold(&i.pc)));
+        let weather = self.weather.brief(&self.facts.logic_clock(now));
+        let city = match self.facts.phone(now).fix.map_or(0, |fix| fix.age_s / 3600) {
+            _ if self.weather.city().is_empty() => String::new(),
+            0 => self.weather.city().into(),
+            hours => format!("{} (phone last heard {hours} h ago)", self.weather.city()),
+        };
+        let warnings = self.warning_words(now);
         let values = self.facts.values(now);
         let (rules, heap, ip) = (&self.rules, heap(), ip_text());
         let (low_status, window) = (rules.low_power_status(), logic::night_window());
@@ -115,6 +125,19 @@ impl App {
             internal_free: heap.internal_free,
             psram_free: heap.psram_free,
             reset_reason: self.reset.text(),
+            around: Around {
+                away: rules.is_away(),
+                desk_empty: rules.is_desk_empty(now),
+                ai_busy: faces::screens::ai_busy(&values),
+                going: rules.going() != logic::Going::None,
+                suspended: self.facts.usb.suspended(),
+                pc_since_ms: self.facts.pc.up_since_ms(),
+                blocks_sleep: &blocks_sleep,
+                warnings: &warnings,
+                weather: &weather,
+                city: &city,
+                random: Rng::new().random(),
+            },
         };
         act(&mut self.bot, &world)
     }
@@ -188,6 +211,18 @@ impl App {
                     self.save("discord", "ctl_msg", &Value::Str(message));
                 }
                 Action::SaveTuneAlerted(on) => self.save("tune", "alerted", &Value::U8(on.into())),
+                Action::SaveAssistant(text) => self.save("assist", "state", &Value::Str(text)),
+                Action::SaveFile { name, text } => {
+                    if !self.display.save_file(name, text.as_bytes()) {
+                        self.log(format!("assistant: {name} not saved"));
+                    }
+                }
+                Action::Probe => {
+                    if !self.tell_pc(ToPc::Probe) {
+                        self.bot.assistant.probed(None, now_ms());
+                    }
+                }
+                Action::ShowLine(line) => self.display.views.note_action(&line, now_ms()),
                 Action::Log(line) => self.log(line),
                 Action::LogToConsole(line) => self.print_line(&link::log::clean(line)),
             }
@@ -196,7 +231,15 @@ impl App {
 
     pub fn network(&mut self, now: u64) {
         self.hear_discord();
-        self.with_bot(|bot, world| bot.poll(world));
+        self.hear_claude();
+        let free = !http::CLAUDE_JOBS.is_full();
+        let question = self.with_bot(|bot, world| {
+            bot.poll(world);
+            if free { bot.ask_claude(world) } else { None }
+        });
+        if let Some(question) = question {
+            let _ = http::CLAUDE_JOBS.try_send(question);
+        }
         self.follow_bot();
         self.feed_discord(now);
         self.hear_phone(now);
@@ -207,6 +250,15 @@ impl App {
         if let Ok(layout) = http::LAYOUTS.try_receive() {
             let applied = self.display.apply_layout(&layout).map(|lines| lines.into_iter().for_each(|line| self.log(line)));
             let _ = http::LAYOUT_ANSWERS.try_send(applied);
+        }
+    }
+
+    fn hear_claude(&mut self) {
+        if let Ok(reply) = http::CLAUDE_REPLIES.try_receive() {
+            match reply {
+                Ok(reply) => self.with_bot(|bot, world| bot.claude_answered(Ok(&reply), world)),
+                Err(e) => self.with_bot(|bot, world| bot.claude_answered(Err(&e.to_string()), world)),
+            }
         }
     }
 

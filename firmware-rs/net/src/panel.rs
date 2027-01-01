@@ -49,6 +49,7 @@ pub struct World<'a> {
     pub internal_free: usize,
     pub psram_free: usize,
     pub reset_reason: &'a str,
+    pub around: crate::assistant::Around<'a>,
 }
 
 pub const PANELS: usize = settings::N_PANELS as usize;

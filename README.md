@@ -46,6 +46,11 @@ layout is real. What each panel shows and when: [docs/screens.md](docs/screens.m
 - **Discord bot:** a control panel for the door, the PC, its RGB, fans,
   monitors and local AI agent, and the board itself; PC, weather and log
   channels, copied to Pushover.
+- **Assistant (optional):** Claude Haiku 5.5, asked by the board itself, watches
+  the PC and its trends, checks in on Discord, words the announcements, reports
+  crashes, keeps notes in the board's flash and proposes or does simple actions
+  such as lock and sleep. The board checks every action first. What it can and
+  can't do: [docs/assistant.md](docs/assistant.md).
 - **Weather:** rain nowcast and warnings (Drizzle to Typhoon) that follow
   your phone through OwnTracks, OpenWeather minute rain and GDACS typhoons.
 - **Night mode:** dims everything, parks background processes on E-cores,
@@ -111,6 +116,7 @@ layout is real. What each panel shows and when: [docs/screens.md](docs/screens.m
 | [console.md](docs/console.md) | Every console command |
 | [power-and-night.md](docs/power-and-night.md) | Power control, Wake-on-LAN setup, night and low power mode, the power-on brownout |
 | [discord.md](docs/discord.md) | Channels, the control panel, Pushover, screenshots |
+| [assistant.md](docs/assistant.md) | Claude on the board: what it sees, can and can't do, notes, cost |
 | [weather.md](docs/weather.md) | Weather sources, nowcast, warnings, OwnTracks, Pushover, call budgets |
 | [helper.md](docs/helper.md) | The PC helper; full reference in [host/pc_stats/README.md](host/pc_stats/README.md) |
 | [settings.md](docs/settings.md) | `settings.h`, the secrets, and [every other key](docs/settings-reference.md) |

@@ -20,6 +20,8 @@
 #define DISCORD_CH_CONTROL ""   // #control: a standing control panel with buttons
 #define DISCORD_CH_CLAUDE  ""   // #claude: the PC's Agent Bridge relays Claude CLI here; the board posts "PC is off" / "Agent bridge unreachable"
 #define DISCORD_CH_AGY     ""   // #antigravity: the same for agy (empty = off; either set = board reads guild messages)
+#define DISCORD_CH_CHECKINS ""  // #checkins: the assistant's messages and suggestions (empty = they go to DISCORD_CH_PC)
+#define DISCORD_CHECKINS_TOKEN ""  // SECRET token of another bot, such as NyAIka, that posts the assistant's messages (empty = the board's own bot; messages with buttons always come from that one)
 #define DISCORD_CH_ACT     ""   // #act: watch/phone buttons post "!act <name> <ACT_KEY>" through a webhook here; the board runs it and deletes the message
 #define ACT_KEY            ""   // secret those messages must carry (both set = on; needs Message Content intent + Manage Messages in #act)
 // Discord webhook for the Screenshot button: a screenshot of the PC desktop
@@ -71,6 +73,11 @@
 // Tomorrow.io key (app.tomorrow.io, free tier: 500 calls a day, 25 an hour):
 // minute-by-minute rain for the next hour, a third rain source. Empty = off.
 #define TOMORROW_API_KEY ""
+
+// Claude API key (console.anthropic.com) for the assistant: check-ins, wording,
+// PC health, crash reports. Give it its own key with a monthly limit: it ends up
+// in the firmware image, so never share a built image. Empty = assistant off.
+#define ANTHROPIC_API_KEY ""
 
 
 // ==== settings: defaults and notes in settings_or_example.h ====
@@ -227,6 +234,20 @@
 #define PUSHOVER_EMERGENCY_EXPIRE_S 3600          // ...for this long, or until acknowledged
 #define NIGHT_REQ_IGNORE "claude.exe"             // power request holders that don't hold sleep (comma list; claude.exe always holds EXECUTION)
 
+// ---- Assistant (Claude Haiku; key: ANTHROPIC_API_KEY) ----
+#define ASSIST_LOOK_MIN_S 180                     // Claude looks at the PC (fine, stuck, something to suggest?) this often at the earliest, s...
+#define ASSIST_LOOK_MAX_S 300                     // ...and at the latest (random in between)
+#define ASSIST_CHAT_MIN_S (15 * 60)               // a check-in in #checkins for no reason at all: this long after the last one at the earliest, s...
+#define ASSIST_CHAT_MAX_S (30 * 60)               // ...and at the latest (random in between)
+#define ASSIST_NOTES_MAX_TOKENS 50000             // size limit of the assistant's notes.md on the board, counted as 3 bytes a token; over it the oldest log lines go
+#define ASSIST_EVENT_GAP_S 120                    // notable events (song, PC on, back at the desk...) closer together than this share one check-in
+#define ASSIST_USD_PER_DAY 1.0f                   // Claude API spend a day; past it the assistant is quiet until midnight
+#define ASSIST_TRIAL_DAYS 7                       // days the assistant only reports what it would have done by itself, before it asks to be allowed
+#define ASSIST_WARN_S 60                          // warning with a Cancel button before it sleeps, hibernates or resets the PC
+#define ASSIST_SLEEP_IDLE_S (30 * 60)             // it may sleep the PC only after no input for this long
+#define FREEZE_AFTER_S 300                        // PC on, its stats silent and Windows taking no USB reports for this long = frozen
+#define FREEZE_RESET_GAP_S (6 * 3600)             // at most one automatic reset in this time
+
 // ---- Weather (board) ----
 #define WEATHER_HOME_NAME "Home"                  // place name until WEATHER_HOME or `weather home` gives one
 #define WEATHER_RAIN_URGENT_MIN 20                // rain ETA at or under this: red banner / red Discord post
@@ -249,9 +270,7 @@
 #define WEATHER_STORM_GUST_KMH 62                 // forecast gust at or over this (km/h, Beaufort 8) makes the hour a storm
 #define WEATHER_LIGHT_RAIN_MMH 0.5f               // rain under this mm/h is drizzle (its own tier, warned like the rest)
 #define WEATHER_HEAVY_SHOWER_MMH 7.6f             // rain at or over this mm/h is a heavy shower
-#define WEATHER_SUMMARY_FIRST_HOUR 4              // two-hourly #weather summary from this hour...
-#define WEATHER_SUMMARY_LAST_HOUR 20              // ...to this one (even hours)
-#define WEATHER_MORNING_HOUR 4                    // the 3-day forecast post goes out at this hour
+#define WEATHER_DAY_HOUR 6                        // local hour of the one weather post a day, for the whole day
 #define WEATHER_FORECAST_POLL_MS (15 * 60 * 1000) // Open-Meteo forecast poll (its data changes hourly)
 #define WEATHER_AQI_POLL_MS (30 * 60 * 1000)      // air quality poll
 #define WEATHER_CYCLONE_POLL_MS (30 * 60 * 1000)  // GDACS cyclone list poll

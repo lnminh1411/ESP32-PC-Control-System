@@ -1,17 +1,38 @@
-//! The two-hourly weather post and the `weather show` lines.
+//! The morning post for the whole day and the `weather show` lines.
 
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 
 use serde_json::Value as Json;
 use settings::*;
 
 use super::{
-    Conditions, DAILY_CALLS, HOME, PHONE, Reply, Request, Surroundings, Weather, forecast_url, read_conditions, request,
+    Conditions, DAILY_CALLS, ForecastHour, HOME, Icon, PHONE, Reply, Request, Surroundings, Weather, forecast_url, read_conditions, read_hours,
+    request,
     warn::{BLUE, post},
 };
 use crate::{Actions, Clock, RainAlert, Value, geo, log, minutely::Feed, save};
 
 const FORECAST_FRESH_MS: u64 = 10 * 60_000;
+const DAY_POST_LATE_H: i32 = 5;
+const WET_HOUR_MM: f32 = 0.2;
+
+fn wet_spells(hours: &[ForecastHour], clock: &Clock) -> String {
+    let mut spells: Vec<(u32, u32, f32, u8)> = Vec::new();
+    for hour in hours.iter().filter(|h| h.mm >= WET_HOUR_MM) {
+        match spells.last_mut() {
+            Some((_, ends, mm, code)) if *ends + 3600 >= hour.ends => (*ends, *mm, *code) = (hour.ends, *mm + hour.mm, hour.code.max(*code)),
+            _ => spells.push((hour.ends - 3600, hour.ends, hour.mm, hour.code)),
+        }
+    }
+    if spells.is_empty() {
+        return "No rain expected today".into();
+    }
+    let said = |&(from, to, mm, code): &(u32, u32, f32, u8)| {
+        let word = if code >= 95 { Icon::Storm.word() } else { "rain" };
+        format!("{} {}-{} ({mm:.1} mm)", word[..1].to_uppercase() + &word[1..], clock.text(from), clock.text(to))
+    };
+    spells.iter().map(said).collect::<Vec<_>>().join("\n")
+}
 
 fn rain_line(r: &RainAlert, clock: &Clock) -> String {
     let tier = r.tier.name();
@@ -38,18 +59,18 @@ impl Weather {
 
     pub(super) fn ask_update(&mut self, s: &Surroundings, out: &mut Actions) -> Option<Request> {
         let t = s.clock.local()?;
-        let due = (WEATHER_SUMMARY_FIRST_HOUR..=WEATHER_SUMMARY_LAST_HOUR).contains(&t.hour) && t.hour % 2 == 0;
+        let due = (WEATHER_DAY_HOUR..WEATHER_DAY_HOUR + DAY_POST_LATE_H).contains(&t.hour);
         let fresh = self.forecast_ms.is_some_and(|at| s.clock.ms.saturating_sub(at) <= FORECAST_FRESH_MS);
-        let slot = t.year as u32 * 10_000 + t.day_of_year * 24 + t.hour as u32;
+        let slot = t.year as u32 * 10_000 + t.day_of_year * 24;
         if !due || !fresh || self.update_slot == slot {
             return None;
         }
         self.update_slot = slot;
         save(out, "wx", "upd_slot", Value::U32(slot));
         if let Some(place) = self.away.filter(|_| self.calls < DAILY_CALLS) {
-            return request(forecast_url(place, false));
+            return request(forecast_url(place, true));
         }
-        self.post_update(None, s, out);
+        self.post_day(None, s, out);
         None
     }
 
@@ -61,38 +82,45 @@ impl Weather {
             self.forecast_calls += 1;
         }
         let json = body.and_then(|b| serde_json::from_slice::<Json>(b).ok());
-        let there = json.and_then(|json| read_conditions(&json, "where you are", &s.clock));
+        let there = json.and_then(|json| {
+            let hours = read_hours(&json, s.clock.utc_offset_s).unwrap_or_default();
+            read_conditions(&json, "where you are", &s.clock).map(|now| (now, hours))
+        });
         if there.is_none() {
-            log!(out, "weather: 2-hourly update: phone forecast failed, home instead");
+            log!(out, "weather: day post: phone forecast failed, home instead");
         }
-        self.post_update(there, s, out);
+        self.post_day(there, s, out);
     }
 
-    fn post_update(&self, there: Option<Conditions>, s: &Surroundings, out: &mut Actions) {
-        let (Some(t), Some(w)) = (s.clock.local(), there.as_ref().or(self.now.as_ref())) else { return };
-        let mut text = format!("{:.0}\u{b0} ({}\u{b0} / {}\u{b0}), {}\nWind {:.0} km/h", w.temp, w.high, w.low, w.icon.word(), w.wind_kmh);
+    fn post_day(&self, there: Option<(Conditions, Vec<ForecastHour>)>, s: &Surroundings, out: &mut Actions) {
+        let away = there.is_some();
+        let (w, hours) = match (&there, &self.now) {
+            (Some((w, hours)), _) => (w, hours),
+            (None, Some(w)) => (w, &self.day_hours),
+            (None, None) => return,
+        };
+        let mut text = format!("{}\u{b0} / {}\u{b0}, now {:.0}\u{b0} {}\nWind {:.0} km/h", w.high, w.low, w.temp, w.icon.word(), w.wind_kmh);
         if let Some(aqi) = w.aqi {
             text += &format!(", AQI {aqi}");
         }
-        let place = if there.is_some() { PHONE } else { HOME };
-        text += &format!("\n{}", rain_line(&self.places[place].rain, &s.clock));
+        text += &format!("\n{}", wet_spells(hours, &s.clock));
         let c = &self.cyclone;
         if c.tracked {
             let what = if c.tropical_storm { "Tropical storm" } else { "Typhoon" };
             let when = if c.active { "active".into() } else { format!("expected ~{}", s.clock.text_with_day(c.arrives)) };
             text += &format!("\n{what} {} {when}", c.name);
         }
-        if t.hour == WEATHER_MORNING_HOUR {
-            for day in w.days.iter().filter(|d| !d.name.is_empty()) {
-                text += &format!("\n{}: {}\u{b0} / {}\u{b0}, {}", day.name, day.high, day.low, day.icon.word());
-            }
+        for day in w.days.iter().filter(|d| !d.name.is_empty()) {
+            text += &format!("\n{}: {}\u{b0} / {}\u{b0}, {}", day.name, day.high, day.low, day.icon.word());
         }
-        let whereabouts = match there {
-            Some(_) => format!("where you are ({:.0} km from home)", self.phone_km(s)),
-            None => format!("in {}", w.place),
-        };
-        post(out, format!("Currently {whereabouts} | {:02}:{:02}", t.hour, t.minute), text, BLUE, -1);
-        log!(out, "weather: update posted ({:02}:{:02})", t.hour, t.minute);
+        post(out, if away { "Today's weather where you are" } else { "Today's weather" }.into(), text, BLUE, -1);
+        log!(out, "weather: day post sent ({})", if away { "phone" } else { "home" });
+    }
+
+    /// One line for the assistant: no place, no coordinates.
+    pub fn brief(&self, clock: &Clock) -> String {
+        let Some(w) = self.conditions() else { return "unknown".into() };
+        format!("{:.0} C, {} | {}", w.temp, w.icon.word(), rain_line(&self.places[HOME].rain, clock))
     }
 
     fn show_feed(&self, name: &str, feed: &Feed, clock: &Clock, out: &mut Actions) {

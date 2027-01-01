@@ -47,3 +47,12 @@ fn a_key_in_a_log_line_is_cut_out() {
     let _why = testwhy::why!("b3da995: whole URLs with API keys reached the log and Discord; everything after a key mark is cut");
     assert_eq!(log::clean("bad url https://host/data?appid=SECRET&x=1".into()), "bad url https://host/data?appid=<redacted>");
 }
+
+#[test]
+fn a_warning_tells_the_assistant_card_and_unit() {
+    let _why = testwhy::why!("2027-01-01: Claude got \"GPU2 98 (limit 90)\", took the load for a temperature and posted that the readings disagree");
+    let load = link::pcwarn::Warning { label: "GPU2", value: 98.0, limit: 90.0, temp: false, level: link::pcwarn::Level::High };
+    assert_eq!(load.words(), format!("{} load 98 % (limit 90 %)", settings::PC_GPU2_LABEL));
+    let heat = link::pcwarn::Warning { label: "GPU1", value: 82.0, limit: 80.0, temp: true, level: link::pcwarn::Level::Critical };
+    assert_eq!(heat.words(), format!("{} temperature 82 C (limit 80 C)", settings::PC_GPU1_LABEL));
+}

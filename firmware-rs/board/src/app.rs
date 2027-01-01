@@ -23,6 +23,7 @@ use link::{
 };
 use logic::{Action, Actions, Deed, Inputs, Line, Rules, Saved as _, SystemKey, Value, Weather};
 use net::{
+    assistant::{NOTES_FILE, SONGS_FILE, WINDOWS_FILE},
     bot::Bot,
     clock::Clock,
     owntracks::{Now as Moment, Tracker},
@@ -62,6 +63,7 @@ pub enum ToPc {
     Line { text: String, purpose: Purpose },
     Key(SystemKey),
     Wake { id: u32 },
+    Probe,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,6 +77,7 @@ pub enum Told {
     Line { purpose: Purpose, text: String, sent: bool },
     Key { key: SystemKey, sent: bool },
     Wake { id: u32, sent: bool },
+    Probe { took: Option<bool> },
 }
 
 static TO_PC: Channel<CriticalSectionRawMutex, (ToPc, Instant), 16> = Channel::new();
@@ -92,6 +95,8 @@ pub async fn send_to_pc(usb: Usb) -> ! {
                 Told::Line { purpose, text, sent }
             }
             ToPc::Key(key) => Told::Key { key, sent: in_time && usb.system_control(key as u8).await },
+            ToPc::Probe if in_time => Told::Probe { took: Some(usb.system_control(0).await) },
+            ToPc::Probe => Told::Probe { took: None },
             ToPc::Wake { id } => Told::Wake { id, sent: in_time && usb.remote_wakeup().await },
         })
         .await;
@@ -402,6 +407,8 @@ impl App {
         if !app.bot.enabled() {
             app.log("discord: off (no DISCORD_TOKEN in settings.h)");
         }
+        let [songs, windows, notes] = [SONGS_FILE, WINDOWS_FILE, NOTES_FILE].map(|name| app.display.read_text(name));
+        app.bot.assistant.load_files(&songs, &windows, notes);
         app.log(format!("discord: #act relay {}", if net::gateway::IDS.act_on() { "on" } else { "off" }));
         app.log(format!("boot: last reset: {}", reset.text()));
         app.crash = crash.clone();
@@ -409,7 +416,8 @@ impl App {
             app.log(line);
         }
         if !matches!(reset, Reset::PowerOn | Reset::Restart | Reset::Usb) {
-            app.bot.notify(&format!("Board restarted after {}", reset.text()));
+            let lines = app.crash.clone();
+            app.with_bot(|bot, world| bot.assistant.crashed(format!("The board restarted after {}", reset.text()), &lines, world));
         }
         app.rules.light.started(now);
         app
@@ -565,6 +573,7 @@ impl App {
             match told {
                 Told::Line { purpose, text, sent } => self.line_told(purpose, &text, sent),
                 Told::Key { key, sent } => self.key_told(key, sent),
+                Told::Probe { took } => self.bot.assistant.probed(took, now_ms()),
                 Told::Wake { id, sent } => {
                     self.log(format!("wake: usb remote wakeup {}", if sent { "sent" } else { "failed" }));
                     if let Some(waking) = self.waking.as_mut().filter(|w| w.id == id) {
@@ -828,7 +837,7 @@ impl App {
             }
             Do::Socks => {
                 let heap = heap();
-                self.log(format!("socks: this firmware keeps no socket list (12 at most) | internal RAM free {}, PSRAM free {}", heap.internal_free, heap.psram_free));
+                self.log(format!("socks: this firmware keeps no socket list (14 at most) | internal RAM free {}, PSRAM free {}", heap.internal_free, heap.psram_free));
             }
             Do::WifiInfo => self.wifi_order(wifi::Order::Info),
             Do::WifiScan => self.wifi_order(wifi::Order::Scan),
@@ -873,6 +882,32 @@ impl App {
                 let mut out = Actions::new();
                 self.weather.command(args, &self.surroundings(now), &mut out);
                 self.carry_out(out);
+            }
+            Do::Claude(what) => {
+                // private: to this console only, not to the log and Discord
+                let shown = self.with_bot(|bot, world| match what.split_once(' ').map_or((what, ""), |(a, b)| (a, b.trim())) {
+                    ("songs" | "windows", _) => Some(bot.assistant.diary(what == "songs", world)),
+                    ("notes", _) => Some(bot.assistant.notes().lines().map(Into::into).collect()),
+                    ("note", line) => {
+                        let (kind, text) = line.split_once(' ').unwrap_or((line, ""));
+                        let done = !text.is_empty() && bot.assistant.note(kind, text, world);
+                        Some(Vec::from([if done { "noted" } else { "not changed (claude note <fact|log|owner|pc|system|remove> <text>)" }.into()]))
+                    }
+                    _ => None,
+                });
+                if let Some(shown) = shown {
+                    return shown.iter().for_each(|line| self.print_line(line));
+                }
+                let lines = self.with_bot(|bot, world| {
+                    match what {
+                        "now" => bot.assistant.look_now(),
+                        "chat" => bot.assistant.chat_now(),
+                        "allow" | "watch" => bot.assistant.arm(what == "allow", world),
+                        _ => {}
+                    }
+                    bot.assistant.report(world)
+                });
+                self.log_all(lines);
             }
             Do::Discord => {
                 if self.bot.gateway.ready() {
@@ -919,6 +954,11 @@ impl App {
         if !saved {
             self.log("pcwarn: not saved");
         }
+    }
+
+    pub fn warning_words(&self, now: u64) -> String {
+        let fresh = self.facts.stats.at(now).fresh();
+        self.warnings.list(fresh, now).iter().map(|w| w.words()).collect::<Vec<_>>().join(", ")
     }
 
     fn status(&mut self) {

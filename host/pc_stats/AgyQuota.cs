@@ -1737,6 +1737,8 @@ static partial class AgyQuota {
     lines.Add("media.artist=" + artist);
     lines.Add("media.album=" + album);
     lines.Add("media.source=" + source);
+    lines.Add("media.share=" + (MayShareMedia(source, title) ? "1" : "0"));
+    lines.Add("media.list=" + (source == "Spotify" ? playsFrom : ""));
     lines.Add("media.pos_s=" + pos_s);
     lines.Add("media.len_s=" + len_s);
     lines.Add("media.art_id=" + lastArtId.ToString(CultureInfo.InvariantCulture));
@@ -1940,6 +1942,7 @@ static partial class AgyQuota {
     Thread mediaThread = new Thread(MediaLoop) { IsBackground = true, Name = "esp32_media" };
     mediaThread.Start();
     new Thread(IdleLoop) { IsBackground = true, Name = "esp32_idle" }.Start();
+    new Thread(PrivateLoop) { IsBackground = true, Name = "esp32_private" }.Start();
     Audio.Start(line => SendToService(line));   // music-reactive border levels, ~30 lines/s
 
     while (true) {

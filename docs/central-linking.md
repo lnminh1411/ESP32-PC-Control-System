@@ -18,7 +18,7 @@ Written 2027-01-01. Only links between projects; inside of each project: its own
 
 ## 1. Overview
 
-ESP32 board (project A) = main one; B, C, D, E serve or extend it. Board never touches PC directly: `!` request over USB to ESP32-Helper, helper calls PcHwCtl (B) or LocalAIHost (C), answers + stats go back as `@` lines. Without PC, board still runs alone: Discord bot, weather, phone location, wake and reset of PC.
+ESP32 board (project A) = main one; B, C, D, E serve or extend it. Board never touches PC directly: `!` request over USB to ESP32-Helper, helper calls PcHwCtl (B) or LocalAIHost (C), answers + stats go back as `@` lines. Board asks Claude API itself over Wi-Fi: assistant comments, suggests, may act through its own rules (facts come from helper; notes, songs, window titles in board flash). Without PC, board still runs alone: Discord bot, weather, phone location, wake and reset of PC.
 
 - B, C: PC-side services. Never talk to each other; same pipe framing only.
 - D: add-on sensor for board. Dashed = decided, not built.
@@ -37,10 +37,12 @@ flowchart TB
   LAH["<b>C: Local LLM</b><br/>LocalAIHost service: model, OpenClaw agent, Open WebUI"]
   HW["<b>B: PC Hardware Controller</b><br/>PcHwCtl service: fans, RGB, sensors, power, monitors, presence"]
   DISC(["Discord"])
+  CL(["Claude API"])
   MOBO(["PC motherboard"])
   BR["<b>E: Discord Agent Bridge</b><br/>AgentBridge service: Claude Code + agy"]
   FW -->|"WoL, USB wake, optos"| MOBO
   FW <-->|"bot"| DISC
+  FW -->|"assistant: HTTPS"| CL
   SVC <-->|"pipe LocalAIHost, HTTP :8080"| LAH
   SVC <-->|"pipe PcHwCtl, state.txt"| HW
   FW <-.->|"planned: ESP-NOW"| RAD
@@ -55,9 +57,9 @@ flowchart TB
 
 | Process | Repo | Role |
 |---|---|---|
-| ESP32-S3 firmware, Rust `firmware-rs` | A | panels, Discord bot, weather, presence rules, power control, USB link |
-| `ESP32-Helper.exe` service `ESP32PcStats` | A | USB link, stats, relays to B/C, night pass, cover art, text render, Claude usage, music levels HID report 7 |
-| `ESP32-Helper.exe --user` | A | media, cover art, input idle, foreground app, Antigravity quota, Claude token refresh, audio loopback (music border) |
+| ESP32-S3 firmware, Rust `firmware-rs` | A | panels, Discord bot, weather, presence rules, power control, USB link, assistant (Claude API) |
+| `ESP32-Helper.exe` service `ESP32PcStats` | A | USB link, stats, relays to B/C, night pass, cover art, text render, Claude usage, crash log, music levels HID report 7 |
+| `ESP32-Helper.exe --user` | A | media, cover art, input idle, foreground app, front window title, Spotify playlist, private window check, Antigravity quota, Claude token refresh, audio loopback (music border) |
 | `pchwctl.exe` service `PcHwCtl` | B | fans, RGB, LHM sensors, power actions/plans, Lasso rules, state file, pipe, screenshot upload |
 | `pchwctl.exe display-agent` | B | DDC/CI, webcam presence + depth zone (YOLO26x, YOLO26x-depth, OpenVINO), screen capture |
 | `LocalAIHost.exe` service `LocalAIHost` | C | child supervisor, control pipe |
@@ -80,6 +82,8 @@ flowchart TB
 | Helper halves | 2 anonymous pipes | `F` feeds, `A` cover art, `V` music levels, `L` log | A doc §3.3 |
 | PcHwCtl service-agent | `\\.\pipe\PcHwCtl-display-<32 hex>` per launch | `list bright power input sleep wake presence shot` | B doc |
 | Board-Discord | gateway + REST TLS | panels, tabs, alerts | A doc §2.2 |
+| Board to Claude API | HTTPS `api.anthropic.com` `/v1/messages`, board only, key `ANTHROPIC_API_KEY` in firmware | PC state, trends, songs, window titles, city, events, notes text out; headline, message, one deed, notes in | A doc §2.3 |
+| Board as OpenClaw bot | REST only, second token, no gateway | assistant messages without buttons; 401/403/404: board bot | A doc §2.2 |
 | PcHwCtl to Discord | webhook POST, later DELETE | secret screenshots; webhook from helper per request | 3 |
 | OpenClaw-Discord | repo C bot | chat agent; separate from board bot | C doc |
 | Board-Agent Bridge | shared bot token, two gateway sessions, no direct link | global cmds + `ab:` ids (bridge), guild `/actions` (board); 👀 reaction; `auto-delete 300s` notices | Discord Agent Bridge links |
@@ -195,6 +199,9 @@ Timeouts: `HOST_HWCTL_TIMEOUT_MS` (2000 ms) for `!hw`, `!power`, `power caps`, `
 | `ai.*` hub key | C `ai_hub.py`, A `faces` AI face |
 | RGB group, fan name in B config | `HW_RGB_GROUPS`, `HW_FAN_TARGETS`, `HW_FAN_CASE_KEYS`, `HW_FAN_SHOWN` |
 | Model name in C | `LOCAL_AI_MODEL_NAME`, `LOCAL_AI_MODEL_FULL`, `LOCAL_AI_IDLE_MIN` |
+| Deed or reading the assistant uses (`lock`, sleep, screenshot; `pc.*`, `media.*`, `idle.*`) | A `net/assistant.rs`; stat keys from B via `state.txt` |
+| Graphics card, project added or removed | assistant notes on board (`claude note pc/system ...`), `PC_GPU1_LABEL`, `PC_GPU2_LABEL` |
+| NyAIka bot token (C) | board `DISCORD_CHECKINS_TOKEN`: posts assistant messages as that bot |
 | Board bot token, channel ids | E keeps own copy: `config.toml` `token`, `owner_id`, `guild_id`, `ch_claude`, `ch_agy`; update both, restart AgentBridge |
 
 ## Discord Agent Bridge links

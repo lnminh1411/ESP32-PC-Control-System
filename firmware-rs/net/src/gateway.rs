@@ -22,6 +22,9 @@ pub struct Ids {
     pub owner: &'static str,
     pub pc: &'static str,
     pub weather: &'static str,
+    pub checkins: &'static str,
+    /// Another bot's token: the assistant's messages without buttons are posted by it. Empty = by the board's bot.
+    pub checkins_token: &'static str,
     pub log: &'static str,
     pub control: &'static str,
     pub bridge: [&'static str; 2],
@@ -36,6 +39,8 @@ pub const IDS: Ids = Ids {
     owner: settings::DISCORD_OWNER_ID,
     pc: settings::DISCORD_CH_PC,
     weather: settings::DISCORD_CH_WEATHER,
+    checkins: settings::DISCORD_CH_CHECKINS,
+    checkins_token: settings::DISCORD_CHECKINS_TOKEN,
     log: settings::DISCORD_CH_LOG,
     control: settings::DISCORD_CH_CONTROL,
     bridge: [settings::DISCORD_CH_CLAUDE, settings::DISCORD_CH_AGY],

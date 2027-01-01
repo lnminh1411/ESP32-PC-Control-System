@@ -32,6 +32,12 @@
 #ifndef DISCORD_CH_AGY
 #define DISCORD_CH_AGY ""
 #endif
+#ifndef DISCORD_CH_CHECKINS
+#define DISCORD_CH_CHECKINS ""
+#endif
+#ifndef DISCORD_CHECKINS_TOKEN
+#define DISCORD_CHECKINS_TOKEN ""
+#endif
 #ifndef DISCORD_CH_ACT
 #define DISCORD_CH_ACT ""
 #endif
@@ -73,6 +79,9 @@
 #endif
 #ifndef OWM_API_KEY
 #define OWM_API_KEY ""
+#endif
+#ifndef ANTHROPIC_API_KEY
+#define ANTHROPIC_API_KEY ""
 #endif
 #ifndef TOMORROW_API_KEY
 #define TOMORROW_API_KEY ""
@@ -476,6 +485,44 @@
 #define PUSHOVER_EMERGENCY_EXPIRE_S 3600          // ...for this long, or until acknowledged
 #endif
 
+// ---- Assistant (Claude Haiku; key: ANTHROPIC_API_KEY) ----
+#ifndef ASSIST_LOOK_MIN_S
+#define ASSIST_LOOK_MIN_S 180                     // Claude looks at the PC (fine, stuck, something to suggest?) this often at the earliest, s...
+#endif
+#ifndef ASSIST_LOOK_MAX_S
+#define ASSIST_LOOK_MAX_S 300                     // ...and at the latest (random in between)
+#endif
+#ifndef ASSIST_CHAT_MIN_S
+#define ASSIST_CHAT_MIN_S (15 * 60)               // a check-in in #checkins for no reason at all: this long after the last one at the earliest, s...
+#endif
+#ifndef ASSIST_CHAT_MAX_S
+#define ASSIST_CHAT_MAX_S (30 * 60)               // ...and at the latest (random in between)
+#endif
+#ifndef ASSIST_NOTES_MAX_TOKENS
+#define ASSIST_NOTES_MAX_TOKENS 50000             // size limit of the assistant's notes.md on the board, counted as 3 bytes a token; over it the oldest log lines go
+#endif
+#ifndef ASSIST_EVENT_GAP_S
+#define ASSIST_EVENT_GAP_S 120                    // notable events (song, PC on, back at the desk...) closer together than this share one check-in
+#endif
+#ifndef ASSIST_USD_PER_DAY
+#define ASSIST_USD_PER_DAY 1.0f                   // Claude API spend a day; past it the assistant is quiet until midnight
+#endif
+#ifndef ASSIST_TRIAL_DAYS
+#define ASSIST_TRIAL_DAYS 7                       // days the assistant only reports what it would have done by itself, before it asks to be allowed
+#endif
+#ifndef ASSIST_WARN_S
+#define ASSIST_WARN_S 60                          // warning with a Cancel button before it sleeps, hibernates or resets the PC
+#endif
+#ifndef ASSIST_SLEEP_IDLE_S
+#define ASSIST_SLEEP_IDLE_S (30 * 60)             // it may sleep the PC only after no input for this long
+#endif
+#ifndef FREEZE_AFTER_S
+#define FREEZE_AFTER_S 300                        // PC on, its stats silent and Windows taking no USB reports for this long = frozen
+#endif
+#ifndef FREEZE_RESET_GAP_S
+#define FREEZE_RESET_GAP_S (6 * 3600)             // at most one automatic reset in this time
+#endif
+
 // ---- Weather (board) ----
 #ifndef WEATHER_HOME_NAME
 #define WEATHER_HOME_NAME "Home"                  // place name until WEATHER_HOME or `weather home` gives one
@@ -540,14 +587,8 @@
 #ifndef WEATHER_HEAVY_SHOWER_MMH
 #define WEATHER_HEAVY_SHOWER_MMH 7.6f             // rain at or over this mm/h is a heavy shower
 #endif
-#ifndef WEATHER_SUMMARY_FIRST_HOUR
-#define WEATHER_SUMMARY_FIRST_HOUR 4              // two-hourly #weather summary from this hour...
-#endif
-#ifndef WEATHER_SUMMARY_LAST_HOUR
-#define WEATHER_SUMMARY_LAST_HOUR 20              // ...to this one (even hours)
-#endif
-#ifndef WEATHER_MORNING_HOUR
-#define WEATHER_MORNING_HOUR 4                    // the 3-day forecast post goes out at this hour
+#ifndef WEATHER_DAY_HOUR
+#define WEATHER_DAY_HOUR 6                        // local hour of the one weather post a day, for the whole day
 #endif
 #ifndef WEATHER_FORECAST_POLL_MS
 #define WEATHER_FORECAST_POLL_MS (15 * 60 * 1000) // Open-Meteo forecast poll (its data changes hourly)

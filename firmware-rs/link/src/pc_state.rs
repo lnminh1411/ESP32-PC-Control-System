@@ -45,6 +45,10 @@ impl PcState {
         self.simulated.unwrap_or(self.usb)
     }
 
+    pub fn up_since_ms(&self) -> Option<u64> {
+        self.guard_ms
+    }
+
     pub fn guard_left_ms(&self, now_ms: u64) -> u64 {
         self.guard_ms.map_or(0, |t| (USB_GUARD_MS as u64).saturating_sub(now_ms.saturating_sub(t)))
     }

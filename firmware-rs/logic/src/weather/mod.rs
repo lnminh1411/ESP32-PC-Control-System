@@ -170,10 +170,14 @@ enum Step {
     Tomorrow,
     Warnings,
     Update,
+    City,
     Save,
 }
 
-const STEPS: [Step; 15] = [
+const CITY_MOVED_KM: f64 = 3.0;
+const CITY_GAP_MS: u64 = 10 * 60_000;
+
+const STEPS: [Step; 16] = [
     Step::Forecast,
     Step::Air,
     Step::Storms,
@@ -188,6 +192,7 @@ const STEPS: [Step; 15] = [
     Step::Tomorrow,
     Step::Warnings,
     Step::Update,
+    Step::City,
     Step::Save,
 ];
 
@@ -195,7 +200,11 @@ pub struct Weather {
     home: Option<(f64, f64)>,
     home_name: String,
     now: Option<Conditions>,
+    city: String,
+    city_at: Option<(f64, f64)>,
+    city_due: u64,
     hours: Vec<ForecastHour>,
+    day_hours: Vec<ForecastHour>,
     forecast_ms: Option<u64>,
     places: [Place; 2],
     open_weather: Feed,
@@ -245,6 +254,9 @@ pub struct Weather {
     drawn_minute: u32,
 }
 
+const DAY_HOURS: usize = 18;
+const RAIN_HOURS: usize = 12;
+
 fn request(url: String) -> Option<Request> {
     Some(Request { url, timeout_ms: 10_000, max_bytes: BODY_BYTES })
 }
@@ -262,7 +274,7 @@ fn whole(json: &Json) -> i32 {
 }
 
 fn forecast_url(place: (f64, f64), hourly: bool) -> String {
-    let hours = if hourly { "&hourly=precipitation,weather_code,wind_gusts_10m&forecast_hours=12" } else { "" };
+    let hours = if hourly { "&hourly=precipitation,weather_code,wind_gusts_10m&forecast_hours=18" } else { "" };
     format!(
         "https://api.open-meteo.com/v1/forecast?latitude={:.5}&longitude={:.5}&current=temperature_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m&daily=weather_code,temperature_2m_max,temperature_2m_min{hours}&timezone=auto&forecast_days=4",
         place.0, place.1
@@ -304,7 +316,7 @@ fn read_hours(json: &Json, utc_offset_s: i32) -> Option<Vec<ForecastHour>> {
             gust_kmh: number(&hourly["wind_gusts_10m"][i]) as f32,
         })
     });
-    Some(hours.take(12).collect())
+    Some(hours.take(DAY_HOURS).collect())
 }
 
 fn parse_home(setting: &str) -> Option<((f64, f64), String)> {
@@ -327,7 +339,11 @@ impl Weather {
             home,
             home_name: saved.str("wx", "home_name").filter(|_| home.is_some()).unwrap_or_else(|| WEATHER_HOME_NAME.into()),
             now: None,
+            city: String::new(),
+            city_at: None,
+            city_due: 0,
             hours: Vec::new(),
+            day_hours: Vec::new(),
             forecast_ms: None,
             places: place_calls.map(|calls| Place { calls, ..Default::default() }),
             open_weather: Feed::load(Provider::OpenWeather, saved),
@@ -555,6 +571,7 @@ impl Weather {
                 let storm = self.storms_to_fetch.front()?;
                 Some(Request { url: cyclone::track_url(storm), timeout_ms: 30_000, max_bytes: TRACK_BYTES })
             }
+            Step::City => self.ask_city(s),
             Step::HomeNowcast => self.ask_nowcast(HOME, home, s, out),
             Step::PhoneNowcast => self.ask_nowcast(PHONE, self.away?, s, out),
             Step::Upwind => {
@@ -615,8 +632,39 @@ impl Weather {
             Step::RadarList => self.take_radar_list(phone, reply, s, out),
             Step::RadarTile => self.take_radar_tile(phone, reply, s, out),
             Step::Update => self.take_update(reply, s, out),
+            Step::City => self.take_city(reply, out),
             Step::Warnings | Step::Save => {}
         }
+    }
+
+    /// The phone's city, never anything finer: for a place in Vietnam the province-level city, not the ward.
+    pub fn city(&self) -> &str {
+        &self.city
+    }
+
+    fn ask_city(&mut self, s: &Surroundings) -> Option<Request> {
+        let fix = s.phone.usable()?;
+        let place = (fix.lat, fix.lon);
+        let moved = self.city_at.is_none_or(|at| geo::distance_km(at, place) >= CITY_MOVED_KM);
+        if OWM_API_KEY.is_empty() || !moved || s.clock.ms < self.city_due {
+            return None;
+        }
+        self.city_due = s.clock.ms + CITY_GAP_MS;
+        self.city_at = Some(place);
+        // two decimals: about 1 km, enough for a city
+        request(format!("https://api.openweathermap.org/geo/1.0/reverse?lat={:.2}&lon={:.2}&limit=1&appid={OWM_API_KEY}", place.0, place.1))
+    }
+
+    fn take_city(&mut self, reply: &Reply, out: &mut Actions) {
+        let Some(body) = self.check("city", reply, out) else {
+            self.city_at = None;
+            return;
+        };
+        let json: Json = serde_json::from_slice(body).unwrap_or_default();
+        let text = |key: &str| json[0][key].as_str().filter(|t| !t.is_empty());
+        let Some(city) = text("state").or(text("name")) else { return self.city.clear() };
+        self.city = text("country").map_or(city.into(), |country| format!("{city}, {country}"));
+        log!(out, "weather: the phone is in {}", self.city);
     }
 
     fn take_forecast(&mut self, reply: &Reply, s: &Surroundings, out: &mut Actions) {
@@ -636,7 +684,8 @@ impl Weather {
         }
         let clock = Clock { utc_offset_s: offset.unwrap_or(s.clock.utc_offset_s), ..s.clock };
         if let Some(hours) = read_hours(&json, offset.unwrap_or(0)) {
-            self.hours = hours;
+            self.hours = hours.iter().take(RAIN_HOURS).copied().collect();
+            self.day_hours = hours;
         }
         if let Some(conditions) = read_conditions(&json, &self.home_name, &clock) {
             let aqi = self.now.as_ref().and_then(|n| n.aqi);

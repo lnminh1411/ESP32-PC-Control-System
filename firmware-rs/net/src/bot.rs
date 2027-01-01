@@ -1,6 +1,7 @@
 //! The Discord bot: button clicks, watch buttons, posts, the log channel and the standing panel, as requests and actions.
 
 use crate::{
+    assistant::{Assistant, Message, Out},
     clip,
     gateway::{BRIDGE_NAMES, Event, Frame, Gateway, Ids},
     http::{Method, Reply, Request},
@@ -20,6 +21,8 @@ const HOST: &str = "discord.com";
 const RUN_MS: u64 = 2500;
 const CLICKS_MAX: usize = 6;
 const NOTES_MAX: usize = 8;
+const UNSAID_MAX: usize = 12;
+const WORDS_WAIT_MS: u64 = 15_000;
 const WATCH_MAX: usize = 4;
 const WAITED_MAX_MS: u64 = 15_000;
 const AGE_MAX_MS: i64 = 60_000;
@@ -118,6 +121,10 @@ pub enum Action {
     Push(Push),
     SaveControlPanel { channel: &'static str, message: String },
     SaveTuneAlerted(bool),
+    SaveAssistant(String),
+    SaveFile { name: &'static str, text: String },
+    Probe,
+    ShowLine(String),
     Log(String),
     LogToConsole(String),
 }
@@ -139,6 +146,7 @@ pub struct Saved {
     pub control_channel: String,
     pub control_message: String,
     pub tune_alerted: bool,
+    pub assistant: Assistant,
 }
 
 #[derive(Clone)]
@@ -168,6 +176,7 @@ enum Finish {
     Relay(Click, Relay),
     AiStatus(Click, String),
     WatchButton { name: &'static str, message: String },
+    Assistant { card: u32 },
     Nothing,
 }
 
@@ -183,6 +192,25 @@ struct Note {
     text: String,
     color: u32,
     priority: i8,
+    id: u32,
+    at_ms: Option<u64>,
+    line: Option<String>,
+    wordable: bool,
+    push_first: bool,
+}
+
+impl Note {
+    fn ready(&self, now: u64) -> bool {
+        !self.wordable || self.line.is_some() || self.at_ms.is_some_and(|t| now - t >= WORDS_WAIT_MS)
+    }
+
+    fn push(&self) -> Push {
+        match self.line.as_deref().filter(|l| !l.is_empty()) {
+            None => Push::new(&self.title, &self.text, self.priority),
+            Some(line) if self.text.is_empty() => Push::new(&self.title, line, self.priority),
+            Some(line) => Push::new(&self.title, &format!("{line}\n\n{}", self.text), self.priority),
+        }
+    }
 }
 
 enum Tag {
@@ -195,6 +223,8 @@ enum Tag {
     DropControl,
     Notice(usize),
     DropWatchMessage,
+    Card(u32),
+    AsOther { body: Value },
 }
 
 struct Call {
@@ -260,6 +290,11 @@ pub struct Bot {
     noticed_ms: [Option<u64>; 2],
     tune_alerted: bool,
     sign_ins: [SignIn; 2],
+    pub assistant: Assistant,
+    last_note: u32,
+    runs: VecDeque<(Command, u32)>,
+    unsaid: VecDeque<Out>,
+    other_refused: bool,
 }
 
 const SIGN_INS: [(&str, &str); 2] = [
@@ -325,6 +360,11 @@ impl Bot {
             noticed_ms: [None; 2],
             tune_alerted: saved.tune_alerted,
             sign_ins: Default::default(),
+            assistant: saved.assistant,
+            last_note: 0,
+            runs: VecDeque::new(),
+            unsaid: VecDeque::new(),
+            other_refused: false,
         }
     }
 
@@ -364,7 +404,26 @@ impl Bot {
     }
 
     pub fn post(&mut self, channel: Channel, title: &str, text: &str, color: u32, priority: i8) {
-        if channel == Channel::Weather || priority == 2 {
+        self.add_note(channel, title, text, color, priority, true);
+    }
+
+    fn add_note(&mut self, channel: Channel, title: &str, text: &str, color: u32, priority: i8, may_word: bool) {
+        self.last_note = self.last_note.wrapping_add(1);
+        let wordable = may_word && priority < 1 && self.enabled() && self.assistant.enabled();
+        let mut note = Note {
+            channel,
+            title: clip(title, 127).into(),
+            text: clip(text, 479).into(),
+            color,
+            priority,
+            id: self.last_note,
+            at_ms: None,
+            line: None,
+            wordable,
+            push_first: channel == Channel::Weather || priority == 2,
+        };
+        if note.push_first && !wordable {
+            note.push_first = false;
             self.actions.push_back(Action::Push(Push::new(title, text, priority)));
         }
         if !self.enabled() {
@@ -373,7 +432,7 @@ impl Bot {
         if self.notes.len() >= NOTES_MAX {
             return self.say(format!("discord: queue full, dropped \"{}\"", clip(title, 60)));
         }
-        self.notes.push_back(Note { channel, title: clip(title, 127).into(), text: clip(text, 479).into(), color, priority });
+        self.notes.push_back(note);
     }
 
     pub fn notify(&mut self, what: &str) {
@@ -397,7 +456,7 @@ impl Bot {
                 self.say(format!("discord: online as {name}"));
                 if !core::mem::replace(&mut self.announced, true) {
                     let place = if world.ip.is_empty() { "Wi-Fi down" } else { world.ip };
-                    self.post(Channel::Pc, "ESP32 PC Control is online", place, GREEN, 0);
+                    self.add_note(Channel::Pc, "ESP32 PC Control is online", place, GREEN, 0, false);
                 }
             }
             Some(Event::Interaction(interaction)) => self.take_click(interaction, world),
@@ -529,10 +588,13 @@ impl Bot {
         }
         if is_too_old(&click.id, arrived_ms, world) {
             self.say("discord: button reached the board too late, not run");
+            if text("/data/custom_id").starts_with("as_") {
+                return;
+            }
             return self.show(&click, "That click came too late and was not run. Press again.".into(), world);
         }
         let (id, value) = (text("/data/custom_id"), text("/data/values/0"));
-        if !standing {
+        if !standing && !id.starts_with("as_") {
             if id == "close" || (id, value) == ("cat", "close") {
                 self.own = Some((click.token, world.now_ms, world.now_ms));
                 self.panel.result.clear();
@@ -549,6 +611,7 @@ impl Bot {
             "mon" => self.monitor(click, id, value, world),
             "rgb" => self.rgb(click, id, value, world),
             "ai" => self.local_ai(click, id, world),
+            "as" => self.assistant.clicked(id, text("/message/id"), world),
             _ => self.board(click, id, value, world),
         }
     }
@@ -888,6 +951,7 @@ impl Bot {
                 self.say(format!("discord: #act {name} -> {heard}"));
                 self.drop_watch_message(&message);
             }
+            Finish::Assistant { card } => self.assistant.ran(card, heard, world),
             Finish::Nothing => {}
         }
     }
@@ -935,8 +999,12 @@ impl Bot {
     pub fn poll(&mut self, world: &World) {
         self.watch_tuning(world);
         self.watch_sign_ins(world);
+        self.assistant.poll(world);
+        self.follow_assistant();
+        self.age_notes(world);
         if !self.enabled() {
-            return;
+            self.step(world);
+            return self.run_for_assistant();
         }
         let beat = self.gateway.poll(world.now_ms);
         if let Some(line) = beat.log {
@@ -954,6 +1022,7 @@ impl Bot {
             self.handle(&interaction, arrived_ms, world);
             self.step(world);
         }
+        self.run_for_assistant();
         if self.quiet() {
             self.serve(world);
             self.step(world);
@@ -981,8 +1050,10 @@ impl Bot {
                 self.last_pc = Some(world.pc);
                 return self.pc_changed(world);
             }
-            if let Some(note) = self.notes.pop_front() {
-                return self.post_note(&note);
+            if let Some(at) = self.notes.iter().position(|n| n.ready(now))
+                && let Some(note) = self.notes.remove(at)
+            {
+                return self.post_note(&note, world);
             }
             let wait = if self.log.len() > LOG_POST_MAX { LOG_BEHIND_MS } else { LOG_EVERY_MS };
             if !self.log.is_empty() && self.log_posted_ms.is_none_or(|t| now - t >= wait) {
@@ -1012,22 +1083,117 @@ impl Bot {
             Pc::Off => ("PC is asleep or off", 0xE67E22),
             Pc::Unknown => ("PC state unknown", 0x99AAB5),
         };
-        self.post_note(&Note { channel: Channel::Pc, title: title.into(), text: String::new(), color, priority: 0 });
+        self.post(Channel::Pc, title, "", color, 0);
     }
 
-    fn post_note(&mut self, note: &Note) {
+    fn post_note(&mut self, note: &Note, world: &World) {
         if note.channel == Channel::Pc && note.priority != 2 {
-            self.actions.push_back(Action::Push(Push::new(&note.title, &note.text, note.priority)));
+            self.actions.push_back(Action::Push(note.push()));
         }
+        self.assistant.remember(&note.title, true, world);
         let channel = if note.channel == Channel::Weather { self.ids.weather } else { self.ids.pc };
         if channel.is_empty() {
             return;
         }
         let mut embed = json!({"title": note.title, "color": note.color});
+        if let Some(line) = note.line.as_deref().filter(|l| !l.is_empty()) {
+            embed["title"] = line.into();
+            embed["footer"] = json!({"text": note.title});
+        }
         if !note.text.is_empty() {
             embed["description"] = note.text.as_str().into();
         }
         self.send(Method::Post, &format!("/channels/{channel}/messages"), Some(&json!({"embeds": [embed]})), Tag::Plain);
+    }
+
+    fn age_notes(&mut self, world: &World) {
+        let (now, can_word) = (world.now_ms, self.assistant.can_word(world.now_ms) && world.local.is_some());
+        for note in &mut self.notes {
+            note.at_ms.get_or_insert(now);
+            note.wordable &= can_word || note.line.is_some();
+            if note.push_first && note.ready(now) {
+                note.push_first = false;
+                self.actions.push_back(Action::Push(note.push()));
+            }
+        }
+    }
+
+    pub fn ask_claude(&mut self, world: &World) -> Option<Request> {
+        let waiting = self.notes.iter().filter(|n| !n.ready(world.now_ms));
+        let posts: Vec<_> = waiting.map(|n| (n.id, n.title.split(" | ").next().unwrap_or(""), n.text.as_str())).collect();
+        self.assistant.next_request(&posts, world)
+    }
+
+    pub fn claude_answered(&mut self, outcome: Result<&Reply, &str>, world: &World) {
+        for (id, line) in self.assistant.answered(outcome, world) {
+            if let Some(note) = self.notes.iter_mut().find(|n| n.id == id) {
+                note.line = Some(line);
+            }
+        }
+    }
+
+    fn checkins(&self) -> &'static str {
+        if self.ids.checkins.is_empty() { self.ids.pc } else { self.ids.checkins }
+    }
+
+    fn message(said: &Message) -> Value {
+        let mut embed = json!({"title": clip(&said.headline, 250), "color": said.color});
+        if said.headline.len() > 250 {
+            embed = json!({"description": said.headline, "color": said.color});
+        }
+        if !said.facts.is_empty() {
+            let before = embed["description"].as_str().map_or(String::new(), |d| format!("{d}\n\n"));
+            embed["description"] = format!("{before}{}", clip(&said.facts, 3000)).into();
+        }
+        let buttons: Vec<Value> = said.buttons.iter().map(|b| json!({"type": 2, "style": b.style, "label": b.label, "custom_id": b.id})).collect();
+        let rows = if buttons.is_empty() { json!([]) } else { json!([{"type": 1, "components": buttons}]) };
+        json!({"embeds": [embed], "components": rows, "allowed_mentions": {"parse": []}})
+    }
+
+    fn follow_assistant(&mut self) {
+        while let Some(out) = self.assistant.next_out() {
+            match out {
+                Out::Say(_) | Out::Edit { .. } if !self.enabled() || self.checkins().is_empty() => {}
+                Out::Say(_) | Out::Edit { .. } => {
+                    if self.unsaid.len() >= UNSAID_MAX {
+                        self.unsaid.pop_front();
+                    }
+                    self.unsaid.push_back(out);
+                }
+                Out::Run { command, card } => self.runs.push_back((command, card)),
+                Out::Push { title, text, priority } => self.actions.push_back(Action::Push(Push::new(&title, &text, priority))),
+                Out::Probe => self.actions.push_back(Action::Probe),
+                Out::Show(line) => self.actions.push_back(Action::ShowLine(line)),
+                Out::SaveFile { name, text } => self.actions.push_back(Action::SaveFile { name, text }),
+                Out::Save(text) => self.actions.push_back(Action::SaveAssistant(text)),
+                Out::Log(line) => self.say(line),
+            }
+        }
+        while self.gateway.ready()
+            && let Some(out) = self.unsaid.pop_front()
+        {
+            let messages = format!("/channels/{}/messages", self.checkins());
+            match out {
+                // a click on a button goes to the bot that posted it, so those stay with the board's own
+                Out::Say(said) if said.buttons.is_empty() && !self.ids.checkins_token.is_empty() && !self.other_refused => {
+                    let body = Self::message(&said);
+                    let mut call = self.call(Method::Post, &messages, Some(&body), Tag::AsOther { body: body.clone() });
+                    call.request.headers[0].1 = format!("Bot {}", self.ids.checkins_token);
+                    self.calls.push_back(call);
+                }
+                Out::Say(said) => self.send(Method::Post, &messages, Some(&Self::message(&said)), said.card.map_or(Tag::Plain, Tag::Card)),
+                Out::Edit { message, said } => self.send(Method::Patch, &format!("{messages}/{message}"), Some(&Self::message(&said)), Tag::Plain),
+                _ => {}
+            }
+        }
+    }
+
+    fn run_for_assistant(&mut self) {
+        if self.job.is_none()
+            && let Some((command, card)) = self.runs.pop_front()
+        {
+            self.start([Step::Run(command)], Finish::Assistant { card });
+        }
     }
 
     fn post_log(&mut self) {
@@ -1089,6 +1255,19 @@ impl Bot {
         let new_id = outcome.ok().filter(|_| ok).and_then(reply_id);
         match tag {
             Tag::Plain | Tag::Log => {}
+            Tag::AsOther { body } => {
+                if matches!(status, 401 | 403 | 404) {
+                    self.other_refused = true;
+                    self.say(format!("discord: the check-in bot may not post there ({status}), using the board's own bot until a restart"));
+                    let messages = format!("/channels/{}/messages", self.checkins());
+                    self.send(Method::Post, &messages, Some(&body), Tag::Plain);
+                }
+            }
+            Tag::Card(card) => {
+                if let Some(id) = new_id {
+                    self.assistant.posted(card, &id);
+                }
+            }
             Tag::Commands if ok => self.say("discord: slash commands registered"),
             Tag::Commands => {}
             Tag::Ack { late_ms } => {

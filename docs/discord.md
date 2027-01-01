@@ -6,18 +6,19 @@ board, so nothing on the home network is opened. The keys it needs are in
 
 ## Channels
 
-The Discord bot uses up to four channels, each set by its channel id in
+The Discord bot uses up to five channels, each set by its channel id in
 `settings.h` and off when empty:
 
 | Key | Channel | Posts |
 |---|---|---|
 | `DISCORD_CH_PC` | #pc-announcement | Board online, PC on/off, restart and update, power keys, door, reset |
-| `DISCORD_CH_WEATHER` | #weather-announcement | Rain and typhoon warnings, "cleared" posts, OpenWeather alerts, a weather update every 2 h from 04:00 to 20:00 (the 04:00 one adds the 3-day forecast) |
+| `DISCORD_CH_WEATHER` | #weather-announcement | Rain and typhoon warnings, "cleared" posts, OpenWeather alerts, one weather post for the whole day at 06:00 |
+| `DISCORD_CH_CHECKINS` | #checkins | The assistant's check-ins ([assistant.md](assistant.md)); empty sends them to #pc-announcement |
 | `DISCORD_CH_LOG` | #logging | The board's log, timestamped, in batches every 10 s (every 2 s while it is behind) |
 | `DISCORD_CH_CONTROL` | #control | One control panel message with the `/actions` controls, kept up to date |
 | `DISCORD_SHOT_WEBHOOK` | webhook URL | Where the Screenshot button posts (auto-deleted after 5 min); empty disables it |
 
-An empty channel key turns that channel's posts off. The bot also needs `DISCORD_TOKEN` (empty turns it off),
+Any other empty channel key turns that channel's posts off. The bot also needs `DISCORD_TOKEN` (empty turns it off),
 `DISCORD_APP_ID` and `DISCORD_GUILD_ID` (where `/actions` is registered). Only
 `DISCORD_OWNER_ID` can use the buttons; anyone else gets "Not allowed.".
 
@@ -26,8 +27,8 @@ An empty channel key turns that channel's posts off. The bot also needs `DISCORD
 With `PUSHOVER_TOKEN` and `PUSHOVER_USER` set, every #pc-announcement and
 #weather-announcement post is copied to Pushover (queued, one a second).
 Weather warnings go out at high priority (`WEATHER_ALERT_PRIO`, 1: rings
-through quiet hours), "cleared" posts and PC posts at normal, the 2-hourly
-update and home's warnings while you are away at quiet (-1). Someone at the
+through quiet hours), "cleared" posts and PC posts at normal, the daily
+weather post and home's warnings while you are away at quiet (-1). Someone at the
 desk while you are away goes out as an emergency (2), which repeats every 60 s
 for an hour or until acknowledged (`PUSHOVER_EMERGENCY_RETRY_S`, `_EXPIRE_S`),
 and leaves the board without waiting for the Discord gateway. The console's
@@ -38,6 +39,13 @@ and the helper ([helper.md](helper.md)). See
 thresholds.
 
 Sign-in reminders: while the helper reports the Claude CLI signed out (`claude.err`) or agy signed out (`agy.err`) for a minute, the board posts "Claude not logged in" / "Antigravity not logged in" to #pc-announcement, then again every hour until it clears. Their Pushover copy goes at priority -1 (no sound).
+
+## The assistant
+
+With `ANTHROPIC_API_KEY` set, Claude writes the headline of the announcements
+(the original text stays below it), posts check-ins and suggests actions with
+buttons. A post waits up to 15 s for its headline; urgent ones don't wait. See
+[assistant.md](assistant.md).
 
 ## Control panel
 

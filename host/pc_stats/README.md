@@ -65,6 +65,9 @@ ESP32-Helper.exe --going             # Print PcHwCtl's `power status` (going, la
 ESP32-Helper.exe --agy-once          # Poll Antigravity quota once, print the keys and exit
 ESP32-Helper.exe --agy-usage         # Run `agy /usage` once, print the panel text and the parsed Gemini windows
 ESP32-Helper.exe --media             # Sample media sessions for 5 s, print the keys and exit
+ESP32-Helper.exe --private           # Print whether the song in Brave may be shared (no private window) and exit
+ESP32-Helper.exe --faults            # Print the newest crash in the Windows event log and exit
+ESP32-Helper.exe --titles            # Print the Spotify playlist and the front window's title as the board gets them
 ESP32-Helper.exe --vis-test [s]      # Music border: capture + band levels only, print them (default 20 s)
 ESP32-Helper.exe --vis-bench [s]     # Music border: 30 Hz synthetic report 7 frames on the board's HID interface,
                                      #  print write ms and lateness (default 60 s; runs beside the service)
@@ -189,6 +192,7 @@ The service reads the feed via:
   - `media.playing`: `1` if playback is active, `0` if paused or stopped
   - `media.pos_s`: Playback position in seconds (extrapolated from `TimelineProperties.LastUpdatedTime` while playing)
   - `media.len_s`: Track duration in seconds
+  - `media.share`: `1` if the song may go to the assistant (Spotify, or Brave with no private window open), else `0`
   - `media.art_id`: CRC32 of the RGB565 cover art (as the user half sends it) as an unsigned decimal (`0` = no art)
 - **Text stats (`@t`)**:
   - `media.title`: Track title (one line, <= 80 chars)

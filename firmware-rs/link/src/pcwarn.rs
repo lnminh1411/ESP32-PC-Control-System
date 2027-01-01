@@ -46,6 +46,24 @@ struct Metric {
     samples: heapless::HistoryBuf<(u64, f32), SAMPLES>,
 }
 
+impl Warning {
+    /// For the assistant: the card's own name, what was measured and its unit.
+    pub fn words(&self) -> String {
+        let name = match self.label {
+            "GPU1" | "VRAM" => PC_GPU1_LABEL,
+            "GPU2" => PC_GPU2_LABEL,
+            other => other,
+        };
+        let (what, unit) = match (self.temp, self.label) {
+            (true, _) => ("temperature", "C"),
+            (false, "VRAM") => ("memory use", "%"),
+            (false, "RAM") => ("use", "%"),
+            _ => ("load", "%"),
+        };
+        format!("{name} {what} {:.0} {unit} (limit {:.0} {unit})", self.value, self.limit)
+    }
+}
+
 pub struct Warnings {
     metrics: [Metric; 10],
     average_ms: u64,

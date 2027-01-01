@@ -12,11 +12,15 @@ the risks left open on purpose and what to check if an attack is suspected.
 | ROM download mode and no flash encryption / secure boot eFuses | Anyone with the board in hand can read settings.h's secrets off flash. Burning eFuses is one-way and ends USB flashing as used here. |
 | The board console (UART, CDC, vendor, HID) has no login | It takes physical access or a local process; the worst it can do is power the PC off. A local process can also fake a presence answer. |
 
+| With the assistant on, PC data goes to Anthropic | Every request carries the PC's state, its load, temperatures and usage over the last 24 hours and 14 days, program names, crash lines, songs and playlists, window titles of the last 24 hours, the city the phone is in, announcements, the weather and the whole notes.md. The board's IP address, its keys and exact positions are left out. An empty `ANTHROPIC_API_KEY` stops all of it. |
+| Text from the PC (a song title, a crash line, notes.md) can try to steer Claude | Claude can only name one of ten actions, and the board checks each one itself. It can also add lines to notes.md, which you can read and delete. |
+| Notes, songs and window titles lie unencrypted in the board's flash | Someone with the board in hand can read them. Window titles are deleted after 24 hours; private browser windows and password managers are never recorded. |
+
 ## Where secrets live
 
 | Secret | In |
 |---|---|
-| Discord token, Wi-Fi, MQTT, Pushover, OWM / Tomorrow keys, `OTA_PASS`, `OWNTRACKS_SECRET`, `LINK_KEY` | `firmware-rs/settings/settings.h` (git-ignored), compiled into the board firmware |
+| Discord token, Wi-Fi, MQTT, Pushover, OWM / Tomorrow keys, `ANTHROPIC_API_KEY`, `OTA_PASS`, `OWNTRACKS_SECRET`, `LINK_KEY` | `firmware-rs/settings/settings.h` (git-ignored), compiled into the board firmware |
 | `DISCORD_SHOT_WEBHOOK`, `LINK_KEY` | Also compiled into `ESP32-Helper.exe`; install folder is SYSTEM + Administrators only |
 
 ## If an attack is suspected
@@ -36,5 +40,5 @@ the risks left open on purpose and what to check if an attack is suspected.
 6. Helper log: `board: line before the link key check`, `board: wrong link
    key answer`, `pipe is not served by the ... service`, unrecognized board lines.
 7. Rotate: Discord token and webhook, `OTA_PASS`, `LINK_KEY`,
-   `OWNTRACKS_SECRET` (phone too), MQTT and Pushover credentials; rebuild and
+   `OWNTRACKS_SECRET` (phone too), MQTT and Pushover credentials, `ANTHROPIC_API_KEY`; rebuild and
    flash the board, rebuild and install the helper.

@@ -2,6 +2,7 @@
 
 use net::{
     Stats,
+    assistant::{Around, Assistant},
     bot::{Bot, Saved},
     clock::Clock,
     gateway::{Ids, Retry},
@@ -112,16 +113,17 @@ fn world(now_ms: u64) -> World<'static> {
         internal_free: 0,
         psram_free: 0,
         reset_reason: "",
+        around: Around::default(),
     }
 }
 
 const IDS: Ids =
-    Ids { token: "t", app: "1", guild: "2", owner: "42", pc: "", weather: "", log: "", control: "7", bridge: ["", ""], act: "", act_key: "" };
+    Ids { token: "t", app: "1", guild: "2", owner: "42", pc: "", weather: "", checkins: "", checkins_token: "", log: "", control: "7", bridge: ["", ""], act: "", act_key: "" };
 
 #[test]
 fn a_confirm_button_on_the_standing_panel_is_not_wiped() {
     let _why = testwhy::why!("f366c8b: the standing panel's refresh removed a confirm button before it could be pressed; the refresh waits for it");
-    let mut bot = Bot::new(IDS, Saved { control_channel: "7".into(), control_message: "99".into(), tune_alerted: false });
+    let mut bot = Bot::new(IDS, Saved { control_channel: "7".into(), control_message: "99".into(), tune_alerted: false, assistant: Assistant::default() });
     let reply = Reply { status: 200, body: b"{}".to_vec(), cut: false, reusable: true, location: None };
     let run = |bot: &mut Bot, from_ms: u64, to_ms: u64| {
         let mut edits = 0;
