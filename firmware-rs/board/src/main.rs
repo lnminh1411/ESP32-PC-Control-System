@@ -174,6 +174,9 @@ async fn main(spawner: Spawner) {
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     let pulses = Pulses::new(p.RMT).expect("the RMT clock divides");
     let reset = io::begin();
+    if io::keeps_failing(reset) {
+        usb::enter_downloader();
+    }
     let watchdog = Watchdog::start(p.RTC_TIMER);
 
     let config = PsramConfig { mode: PsramMode::OctalSpi, ram_frequency: SpiRamFreq::Freq40m, ecc: true, ..Default::default() };
@@ -213,12 +216,15 @@ async fn main(spawner: Spawner) {
     let display = Display::start(devices, p.SPI2, p.DMA_CH0, labels, &mut store, files);
     let chip = ChipTemp::new(p.TSENS);
     devices.spawn(app::feed_music(usb, display.music()).unwrap());
-    let app = App::new(Parts { pulses, watchdog, reset, crash, lights, store, rules, display, flash, chip, usb, uart });
+    let parts = Parts { pulses, watchdog, reset, crash, lights, store, rules, display, flash, chip, usb, uart };
 
     static STACK: StaticCell<Stack<APP_STACK>> = StaticCell::new();
     let stack = STACK.init(Stack::new());
     bench::watch_stacks(stack);
     esp_rtos::start_second_core(p.CPU_CTRL, stack, move || {
+        // here, not before: it reads the saved songs and windows, which overflowed the first core's stack: that one only gets
+        // the RAM that is left over
+        let app = App::new(parts);
         static EXECUTOR: StaticCell<Executor> = StaticCell::new();
         EXECUTOR.init(Executor::new()).run(|spawner| spawner.spawn(app::run(spawner, app).unwrap()));
     });

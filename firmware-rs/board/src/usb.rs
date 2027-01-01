@@ -422,7 +422,7 @@ fn leave_bus() {
     }
 }
 
-fn enter_downloader() -> ! {
+pub fn enter_downloader() -> ! {
     let delay = Delay::new();
     SYSTEM::regs().perip_rst_en0().modify(|_, w| w.usb_rst().set_bit());
     SYSTEM::regs().perip_clk_en0().modify(|_, w| w.usb_clk_en().clear_bit());

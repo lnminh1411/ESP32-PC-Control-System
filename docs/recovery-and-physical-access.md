@@ -25,6 +25,12 @@ flash, and it happened once.
   backtrace in the next boot's log). It only covers an app that boots and
   runs badly. It does nothing for a chip stuck in the ROM bootloader or a
   corrupt bootloader partition.
+- Since 2027-01-01 the firmware also counts failed starts. After six crashes,
+  hangs or brownouts in a row, each before the app ran for 60 s, the board goes
+  into download mode and shows up as a USB serial port (COM9 on this PC). Then
+  `python scripts/fw_rs.py flash` works without touching the board. The crash
+  text stays in the chip's RTC memory until power is cut. This does not help if
+  the firmware fails before its first lines run.
 
 ## Decision (2026-09-29): no hardware change, a procedure instead
 
@@ -37,6 +43,11 @@ module's power were both considered and declined. Recovery is two-tier:
    `python scripts/fw_rs.py flash`
    ([build-and-flash.md](build-and-flash.md)). A board that already sits in the
    ROM downloader takes the same command.
+   If the board is gone from USB and the buttons can be reached, unplug its USB
+   cable, hold BOOT, plug it back in and let go after 3 s, then flash. The chip
+   stays in download mode until `esptool --after watchdog-reset flash-id` or the
+   next power cut, because an ordinary reset does not read the button again.
+   The board does not answer ping, so a failed ping says nothing.
 2. **Stuck in the bootloader (rare):** shut the PC down, switch the PSU off
    at its rear switch, wait, switch it back on. That is a true power-on
    reset for the ESP32, and with the BIOS set to "Always Power On after AC

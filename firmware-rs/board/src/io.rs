@@ -201,6 +201,35 @@ fn mark(why: u32) {
     unsafe { write_volatile(&raw mut WHY, [why]) };
 }
 
+/// Failed starts in a row, and the last one's reason (1 crash, 2 watchdog, 3 brownout). Readable from download mode.
+#[ram(unstable(rtc_fast, persistent))]
+static mut FAILED_STARTS: [u32; 2] = [0; 2];
+const FAILED_STARTS_MAX: u32 = 6;
+pub const SETTLED_S: u32 = 60;
+
+/// True when the firmware failed so often before `SETTLED_S` that the board should wait in download mode: a board that
+/// restarts for ever never shows up on USB, and then only its BOOT button helps.
+pub fn keeps_failing(reset: Reset) -> bool {
+    let why = match reset {
+        Reset::Crash => 1,
+        Reset::Watchdog => 2,
+        Reset::Brownout => 3,
+        _ => 0,
+    };
+    // SAFETY: one core runs this early in boot, and any bits are valid words.
+    let [count, _] = unsafe { (&raw const FAILED_STARTS).read_volatile() };
+    let count = if why == 0 { 0 } else { count.saturating_add(1) };
+    let give_up = count >= FAILED_STARTS_MAX;
+    // SAFETY: as above.
+    unsafe { write_volatile(&raw mut FAILED_STARTS, [if give_up { 0 } else { count }, why]) };
+    give_up
+}
+
+pub fn settled() {
+    // SAFETY: plain words that only the main loop writes once the board runs.
+    unsafe { write_volatile(&raw mut FAILED_STARTS, [0; 2]) };
+}
+
 #[unsafe(no_mangle)]
 extern "Rust" fn custom_halt() -> ! {
     mark(CRASH_MARK);

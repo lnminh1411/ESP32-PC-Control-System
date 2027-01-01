@@ -411,6 +411,11 @@ impl App {
         app.bot.assistant.load_files(&songs, &windows, notes);
         app.log(format!("discord: #act relay {}", if net::gateway::IDS.act_on() { "on" } else { "off" }));
         app.log(format!("boot: last reset: {}", reset.text()));
+        net::guard_net::score(""); // the first run also loads the weights from flash
+        let started = Instant::now();
+        let score = net::guard_net::score(net::guard_net::SAMPLE.0);
+        let verdict = if score == net::guard_net::SAMPLE.1 { "ok" } else { "WRONG" };
+        app.bot.assistant.title_check = format!("self-test {verdict}, {} us a title", started.elapsed().as_micros());
         app.crash = crash.clone();
         for line in crash {
             app.log(line);
@@ -1070,6 +1075,9 @@ impl App {
 
     fn feed_watchdog(&mut self) {
         let silent_s = (Instant::now().as_secs() as u32).saturating_sub(NETWORK_CORE_S.load(Relaxed));
+        if Instant::now().as_secs() >= u64::from(crate::io::SETTLED_S) {
+            crate::io::settled();
+        }
         if silent_s < NETWORK_CORE_HANG_S {
             self.watchdog.feed();
         }
