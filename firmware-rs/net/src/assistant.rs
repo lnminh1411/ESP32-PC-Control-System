@@ -1341,9 +1341,12 @@ impl Assistant {
         let text = |key: &str, most: usize| clip(verdict[key].as_str().unwrap_or("").trim(), most).to_string();
         let line = |n: u32| {
             let found = verdict["lines"].as_array().into_iter().flatten().find(|l| l["n"].as_u64() == Some(n.into()));
-            found.and_then(|l| l["line"].as_str()).map_or(String::new(), |l| clip(l.trim(), 250).into())
+            found.and_then(|l| l["line"].as_str()).map_or(String::new(), |l| taste::plain(clip(l.trim(), 250)))
         };
         let lines: Vec<(u32, String)> = asking.posts.iter().map(|&n| (n, line(n))).collect();
+        for (_, line) in lines.iter().filter(|l| !l.1.is_empty()) {
+            self.log(format!("assistant: headline {line}"));
+        }
         self.write_notes(&verdict["notes"], world);
         let pc = text("pc", 20);
         if pc != self.verdict {
@@ -1362,6 +1365,7 @@ impl Assistant {
         };
         let facts = asking.events.iter().map(plain).filter(|f| !f.is_empty()).collect::<Vec<_>>().join("\n\n");
         if let Some(deed) = deed {
+            let say = taste::plain(&say); // the board's own bot posts it, for the buttons
             // refused: the text talks about an action that will not happen, so it goes too
             if !self.propose(deed, verdict["deed_mode"] == "do", &say, &text("why", 120), &facts, world) {
                 self.say_plainly(asking.events, world);

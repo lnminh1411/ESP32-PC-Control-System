@@ -22,8 +22,10 @@ It sees:
 - crashes, hangs, hardware errors and driver resets
 - its own notes, and the background you wrote there
 
-It speaks as NyAIka, the cheerful cat-girl assistant from the PC's own AI, with some dry humor. Bad news is
-still said plainly first. To change the voice, edit the first part of `persona.txt`.
+It has two voices. Check-ins and comments are NyAIka, the cheerful cat-girl assistant from
+the PC's own AI, with some dry humor. Headlines of announcements and messages with buttons
+come from the board's own bot, and those are deadpan and never cute. Bad news is said
+plainly first in both. To change a voice, edit `persona.txt`.
 
 Before a check-in goes out, the board compares it with the last messages (`taste.rs`). It
 turns down a repeat, a subject that came up too recently, and any question, because it

@@ -100,6 +100,12 @@ pub fn nya_due<'a>(said: impl DoubleEndedIterator<Item = &'a String>, random: u3
     !said.rev().take(2 + random as usize % 3).any(|text| text.split_whitespace().any(is_nya))
 }
 
+/// For the board's own bot, which is not NyAIka: no "nya" and no emoji of hers.
+pub fn plain(text: &str) -> String {
+    const HERS: [char; 5] = ['✨', '💖', '💻', '🚀', '🐾'];
+    without_nya(&text.replace(HERS, ""))
+}
+
 /// The text without its "nya"s; the end of a sentence stays one.
 pub fn without_nya(text: &str) -> String {
     let mut kept: Vec<String> = Vec::new();

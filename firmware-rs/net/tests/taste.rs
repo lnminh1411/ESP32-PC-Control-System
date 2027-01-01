@@ -32,3 +32,9 @@ fn nya_stays_rare() {
     assert_eq!(taste::without_nya("Only 58 C. Show-off, nya~ 💖"), "Only 58 C. Show-off. 💖");
     assert_eq!(taste::without_nya("Nya! NyAIka sees you, nya, all evening!"), "NyAIka sees you, all evening!");
 }
+
+#[test]
+fn the_board_s_own_bot_is_not_cute() {
+    let _why = testwhy::why!("2027-01-02: the control panel bot posted the weather with a nya and a paw; that bot has the dry voice, only NyAIka is cute");
+    assert_eq!(taste::plain("AQI 146, so keep the window shut, nya~ 🐾"), "AQI 146, so keep the window shut.");
+}
