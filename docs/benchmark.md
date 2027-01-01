@@ -24,7 +24,7 @@ older value from the sections below.
 | Largest internal block | 31 KB | 31 KB | 107 KB |
 | PSRAM used after boot | - | 1491 KB | 1487 KB |
 | PSRAM used after GIFs on three panels | 1913 KB | 1956 KB | 1636 KB |
-| App image | 1784 KB | 1812 KB | 2530 KB |
+| App image | 1784 KB | 1812 KB | 2275 KB |
 | Core 0 load, faces at 2 fps | - | 14-17% | 17-19% |
 | Core 1 load, faces at 2 fps | - | 50-52% | 30-31% |
 | Full panel frame | 32.9-37.2 ms | 33.8-41.8 ms | 25.7-25.9 ms |
@@ -41,13 +41,13 @@ older value from the sections below.
 | PSRAM copy / write / read | 15 / 23 / 41 MB/s | 15 / 23 / 40 MB/s | 15 / 23 / 39 MB/s |
 | PSRAM random read | 1410-1420 ns | 1424 ns | 1381 ns |
 | Flash raw / mapped read | 11.4 / 30.9 MB/s | 11.4 / 31.0 MB/s | 9.9 / 30.1 MB/s |
-| SRAM copy / write / read | 377 / 738 / 119 MB/s | 377 / 721 / 119 MB/s | 377 / 132 / 91 MB/s |
-| Integer / float multiply-add | 79 / 79 M/s | 80 / 80 M/s | 30 / 49 M/s |
+| SRAM copy / write / read | 377 / 738 / 119 MB/s | 377 / 721 / 119 MB/s | 375 / 741 / 96 MB/s |
+| Integer / float multiply-add | 79 / 79 M/s | 80 / 80 M/s | 29 / 46 M/s |
 
 - **GIF rates depend on the GIF.** The board picks it at random, and frames differ in size by a
   factor of two. The values are averages of four to six runs. On three panels both firmwares fill
   82-84% of the panel bus.
-- **The CPU and SRAM loops are slower in Rust** because its compiler does not use the ESP32-S3's
+- **The CPU loops and the SRAM read are slower in Rust** because its compiler does not use the ESP32-S3's
   zero-overhead loop instruction. The tests are tight loops, so they show it most.
 - **The Wi-Fi rows** are medians of nine runs, and vary by a third from run to run.
 - **Not repeated:** the GIF pack size, FAT and NVS did not change.
@@ -80,11 +80,16 @@ What made the difference, each measured on the board:
 | "What is on the glass" stored as RGB444 | 461 KB | 346 KB |
 | Root certificates read from flash | 232 KB of PSRAM | 115 KB |
 | 44 KB of unused core 0 stack given to the heap | 92 KB free | 138 KB free |
+| Cold code compiled for size, hot crates for speed | 2532 KB app | 2275 KB, same GIF decode (12.32 ms), full frame, Wi-Fi and load |
 | Web server send buffer 4 to 8 KB | 4.1 Mbit/s | 8.2 Mbit/s |
 
 Tried and left out, because they gave nothing: whole-program optimization (it also crashed at
 start), four pixels at a time in the GIF merge, merging in 8-row strips, comparing two pixels at a
-time in the change check.
+time in the change check, and laying new GIF pixels over old ones 16 at a time with the vector unit
+(12.34 ms a frame against 12.32 ms: PSRAM is the limit, not the CPU).
+
+The SRAM write test filled word by word until 2026-12-29 (132 MB/s). It now uses `memset`, as the C++
+test does.
 
 ## Usage
 

@@ -43,6 +43,46 @@ mbedtls-rs = { path = "../vendor/mbedtls-rs" }
 
 [profile.release]
 debug = "line-tables-only"
+opt-level = "s"
+
+[profile.release.package.gfx]
+opt-level = 3
+
+[profile.release.package.faces]
+opt-level = 3
+
+[profile.release.package.crc32fast]
+opt-level = 3
+
+[profile.release.package.embassy-net-driver-channel]
+opt-level = 3
+
+[profile.release.package.embassy-usb-synopsys-otg]
+opt-level = 3
+
+[profile.release.package.esp-alloc]
+opt-level = 3
+
+[profile.release.package.esp-hal]
+opt-level = 3
+
+[profile.release.package.esp-radio]
+opt-level = 3
+
+[profile.release.package.esp-rtos]
+opt-level = 3
+
+[profile.release.package.esp-sync]
+opt-level = 3
+
+[profile.release.package.mbedtls-rs-sys]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
+
+[profile.release.package.smoltcp]
+opt-level = 3
 
 [lints.clippy]
 undocumented_unsafe_blocks = "warn"

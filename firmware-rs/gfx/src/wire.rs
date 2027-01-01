@@ -110,17 +110,14 @@ fn pack<P: Copy>(src: &[P], out: &mut [u8], two: impl Fn(P, P) -> u32) {
     out.copy_from_slice(packed);
 }
 
-#[inline]
 pub fn pack_row(src: &[u16], out: &mut [u8]) {
     pack(src, out, pair);
 }
 
-#[inline]
 pub fn pack_palette(src: &[u8], palette: &[u16; 256], out: &mut [u8]) {
     pack(src, out, |a, b| (palette[a as usize] as u32) << 12 | palette[b as usize] as u32);
 }
 
-#[inline]
 pub fn put_palette(src: &[u8], palette: &[u16; 256], out: &mut [u8]) {
     // SAFETY: any bytes are valid words, and `align_to_mut` only returns aligned ones.
     let (before, words, _) = unsafe { out.align_to_mut::<u16>() };

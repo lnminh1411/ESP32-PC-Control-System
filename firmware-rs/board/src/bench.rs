@@ -398,7 +398,12 @@ async fn copy_write_read(host: &mut impl Host, name: &str, a: &mut [u32], b: &mu
     let rounds = total / bytes;
     let copy = timed(|| (0..rounds).for_each(|_| black_box(&mut *b).copy_from_slice(black_box(a))));
     pause().await;
-    let write = timed(|| (0..rounds).for_each(|r| black_box(&mut *b).fill(r as u32)));
+    let write = timed(|| {
+        for round in 0..rounds {
+            // SAFETY: every byte pattern is a valid word, and the length is this slice's own.
+            unsafe { black_box(&mut *b).as_mut_ptr().write_bytes(round as u8, b.len()) };
+        }
+    });
     pause().await;
     let read = timed(|| (0..rounds).for_each(|_| read_all(a)));
     let moved = rounds * bytes;

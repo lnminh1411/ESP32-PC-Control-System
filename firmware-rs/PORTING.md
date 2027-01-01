@@ -43,7 +43,7 @@ The board runs this firmware. The C++ firmware in `firmware/` is the fallback. B
 
 ## Rules
 
-- Rust 1.101.0 on the PC, the `esp` toolchain (1.100.0) for the board. Edition 2024. Default release profile. No LTO: the image crashes at start.
+- Rust 1.101.0 on the PC, the `esp` toolchain (1.100.0) for the board. Edition 2024. Release builds are optimized for size, except the crates listed in `board/Cargo.toml`, which draw, decode or move data and stay at `opt-level = 3`. Keep hot code out of `board/`, or in functions that `gfx` or `faces` compile. No LTO: the image crashes at start.
 - One `//!` line per file. No other comments except `// SAFETY:` on every `unsafe`. Names carry the meaning.
 - Smallest correct code. Reuse helpers.
 - Optimization only with numbers from before and after ([docs/benchmark.md](../docs/benchmark.md)).
