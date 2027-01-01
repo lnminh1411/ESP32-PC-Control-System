@@ -3731,6 +3731,7 @@ partial class PcStats : ServiceBase {
   void Run() {
     Log("start");
     NightStart();
+    GpuUseStart();
     FeedStart();
     ILink link = null;
     ILink authLink = null;   // the link the current challenge belongs to
@@ -3947,6 +3948,9 @@ partial class PcStats : ServiceBase {
           tokens.Add("pc.heavy=" + heavy);
           texts.Add(new KeyValuePair<string, string>("pc.heavy_by", heavyBy));
         }
+        string[] gpu = gpuUse;   // the programs on the graphics cards (GpuUse.cs)
+        for (int g = 0; gpu != null && g < gpu.Length; g++)
+            texts.Add(new KeyValuePair<string, string>("pc.gpu_by" + (g + 1), gpu[g]));
         var fault = newestFault;   // the Windows crash logs (Faults.cs)
         if (fault != null) {
           texts.Add(new KeyValuePair<string, string>("pc.fault", fault.Item1));

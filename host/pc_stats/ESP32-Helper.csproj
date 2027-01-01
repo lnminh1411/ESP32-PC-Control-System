@@ -27,7 +27,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="PcStats.cs;Feed.cs;AgyQuota.cs;AgyUsage.cs;Idle.cs;Net.cs;Night.cs;Presence.cs;Audio.cs;CpuSets.cs;Faults.cs;PrivateTabs.cs;Titles.cs;HostSettings.cs;Settings.g.cs;VisLink.cs" />
+    <Compile Include="PcStats.cs;Feed.cs;AgyQuota.cs;AgyUsage.cs;Idle.cs;Net.cs;Night.cs;Presence.cs;Audio.cs;CpuSets.cs;Faults.cs;GpuUse.cs;PrivateTabs.cs;Titles.cs;HostSettings.cs;Settings.g.cs;VisLink.cs" />
   </ItemGroup>
 
   <ItemGroup>
