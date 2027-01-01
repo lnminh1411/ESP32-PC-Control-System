@@ -355,7 +355,7 @@ pub async fn discord_gateway(net: Net) -> ! {
     let mut buffers = Buffers::new();
     let mut retry = gateway::Retry::default();
     loop {
-        net.stack.wait_config_up().await;
+        wifi::online().await;
         GATEWAY_AGAIN.reset();
         ONLINE_AGAIN.reset();
         let started = Instant::now();
@@ -537,7 +537,7 @@ async fn ask_time(net: Net) -> Result<NetworkTime, Error> {
 pub async fn network_time(net: Net) -> ! {
     let mut told = false;
     loop {
-        net.stack.wait_config_up().await;
+        wifi::online().await;
         match ask_time(net).await {
             Ok(time) => {
                 TIME.signal(time);

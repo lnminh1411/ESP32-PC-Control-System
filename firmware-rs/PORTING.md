@@ -56,6 +56,8 @@ The board runs this firmware. The C++ firmware in `firmware/` is the fallback. B
 
 - Expired TLS certificates are accepted, as in the C++.
 - There is no core dump. Panics and hangs leave backtraces, logged at the next boot.
+- The radio library switches the chip temperature sensor by itself. `io.rs` overrides those calls; never wait for the sensor without a limit.
+- `embassy-net` can wake only one task that waits for an address. Use `wifi::online()` in every task except `keep_joined`.
 - The restart after a brownout has not been tried at a real PC power-on.
 
 ## Build

@@ -19,6 +19,7 @@ use static_cell::StaticCell;
 const SOCKETS: usize = 12;
 const STUCK: Duration = Duration::from_secs(60);
 const LOOK_EVERY: Duration = Duration::from_secs(5);
+const ONLINE_LOOK_EVERY: Duration = Duration::from_millis(250);
 const TX_DBM: core::ops::RangeInclusive<u8> = 2..=20;
 
 pub enum Order {
@@ -35,6 +36,12 @@ static TRAFFIC_S: AtomicU32 = AtomicU32::new(0);
 
 pub fn ip() -> Option<[u8; 4]> {
     Some(IP.load(Relaxed)).filter(|ip| *ip != 0).map(u32::to_be_bytes)
+}
+
+pub async fn online() {
+    while ip().is_none() {
+        Timer::after(ONLINE_LOOK_EVERY).await;
+    }
 }
 
 pub fn rssi() -> i32 {

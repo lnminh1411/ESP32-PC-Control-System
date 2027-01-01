@@ -3,7 +3,10 @@
 use alloc::{format, string::String, vec::Vec};
 use core::{
     ptr::write_volatile,
-    sync::atomic::{AtomicBool, Ordering::SeqCst},
+    sync::atomic::{
+        AtomicBool, AtomicI16,
+        Ordering::{Relaxed, SeqCst},
+    },
 };
 
 use esp_hal::{
@@ -14,7 +17,7 @@ use esp_hal::{
         channel::{self, Channel, ChannelHW as _, ChannelIFace as _},
         timer::{self, Timer, TimerIFace as _},
     },
-    peripherals::{ASSIST_DEBUG, INTERRUPT_CORE0, INTERRUPT_CORE1, IO_MUX, Interrupt, LEDC, LPWR, RMT, RTC_TIMER, SPI0, SYSTEM, TSENS},
+    peripherals::{ASSIST_DEBUG, INTERRUPT_CORE0, INTERRUPT_CORE1, IO_MUX, Interrupt, LEDC, LPWR, RMT, RTC_TIMER, SENS, SPI0, SYSTEM, TSENS},
     ram,
     rmt::{ConfigError, Rmt, RmtConfig, TxChannel, TxConfig},
     rtc_cntl::{Rtc, RwdtStage, RwdtStageAction, SocResetReason, reset_reason},
@@ -40,6 +43,8 @@ const LONGEST_HANG: Duration = Duration::from_secs(20);
 const RECORD_TIME: Duration = Duration::from_secs(2);
 const SETTLE_MS: u32 = 3000;
 const ECC_CHECK_MS: u64 = 10_000;
+const SENSOR_SPINS: usize = 10_000;
+const USUAL_CELSIUS: i16 = 45;
 
 const _: () = assert!(CODES as u32 * 2 * HALF_TICKS / TICKS_PER_MS > Line::Door(0).limit_ms());
 
@@ -382,8 +387,40 @@ impl ChipTemp {
     }
 
     pub fn celsius(&mut self) -> Option<f32> {
-        self.0.as_mut()?.get_temperature().to_celsius()
+        let sensor = self.0.as_mut()?;
+        if !sensor_answers() {
+            power_sensor();
+            return None;
+        }
+        let celsius = sensor.get_temperature().to_celsius()?;
+        CELSIUS.store(celsius as i16, Relaxed);
+        Some(celsius)
     }
+}
+
+static CELSIUS: AtomicI16 = AtomicI16::new(USUAL_CELSIUS);
+
+fn sensor_answers() -> bool {
+    let control = SENS::regs().sar_tsens_ctrl();
+    control.modify(|_, w| w.sar_tsens_dump_out().set_bit());
+    (0..SENSOR_SPINS).any(|_| control.read().sar_tsens_ready().bit_is_set())
+}
+
+fn power_sensor() {
+    let sens = SENS::regs();
+    sens.sar_tsens_ctrl().modify(|_, w| w.sar_tsens_dump_out().clear_bit().sar_tsens_power_up_force().set_bit().sar_tsens_power_up().set_bit());
+    // SAFETY: 1 keeps the sensor powered, as esp-hal sets it when it starts the sensor.
+    sens.sar_tsens_ctrl2().modify(|_, w| unsafe { w.sar_tsens_xpd_force().bits(1) });
+}
+
+#[unsafe(no_mangle)]
+#[ram]
+extern "C" fn phy_set_tsens_power(_radio_wants_it: bool) {}
+
+#[unsafe(no_mangle)]
+#[ram]
+extern "C" fn phy_get_tsens_value() -> i16 {
+    CELSIUS.load(Relaxed)
 }
 
 #[derive(Clone, Copy, Debug)]
