@@ -57,3 +57,6 @@ Saves one panel as a PNG: sends `shot <n>` on the board's CDC console and decode
 
 ### readme_shots.py
 Captures every face for `docs/images/screens.png` from an elevated shell: stops the helper service, feeds the board made-up stats, cover art and a rendered title, forces each face and grabs it with `shot`, then restores the faces and the service (`--real-media` keeps the playing track). Located at `scripts/readme_shots.py`.
+
+### title_guard/
+Trains the small network that hides adult titles from Claude: `data.py` builds the title lists, `train.py` tests on a site it has not seen, `export.py` writes the 8-bit `guard_net.bin`, `check.py` scores titles, `voca.py` runs the Vocaloid stress test. Usage: see "The title network" in [docs/assistant.md](docs/assistant.md); folders come from `TITLE_DATA`, `TITLE_TEXTS` and `TITLE_ROOTS`.

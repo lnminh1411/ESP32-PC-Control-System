@@ -18,14 +18,24 @@ It sees:
 - whether you use the PC, sit at the desk or are away, the weather, and your city
 - the current song and its playlist, and the last 300 songs with play counts
 - the window titles of the last 24 hours
+- which programs use the graphics cards, with the script's name for Python and the like
 - crashes, hangs, hardware errors and driver resets
 - its own notes, and the background you wrote there
+
+It speaks as NyAIka, the cheerful cat-girl assistant from the PC's own AI, with some dry humor. Bad news is
+still said plainly first. To change the voice, edit the first part of `persona.txt`.
+
+Before a check-in goes out, the board compares it with the last messages (`taste.rs`). It
+turns down a repeat, a subject that came up too recently, and any question, because it
+cannot hear the answer. It also allows a "nya" only in one of three to five messages. Claude gets one more try, then it stays quiet. Real news may be
+about a recent subject, and trouble always goes out.
 
 It can:
 
 - write announcements, check-ins, a summary of what you missed and a weekly recap
 - judge whether the PC is fine, busy or in trouble
 - write, correct and delete its own notes
+- search the web when it needs a fact, at most once per question and ten times a day
 - lock the PC, switch the board's screens, and switch low power mode
 - put the PC to sleep, hibernate it, or reset it when it is frozen, after a
   7-day trial and your permission
@@ -168,10 +178,48 @@ one still go through.
   contain "hentai" or "porn" always match.
 - Mild words such as "damn", "kill" and "hell" pass, or many song titles would
   disappear.
-- It only knows words. A title without any of them gets through.
-- `claude` on the console shows how many texts it kept out of the last question.
+- `claude` on the console shows how many texts it kept out of the last question, and
+  whether the title network passed its self-test.
+- The same filter covers what the assistant posts to Discord, sends to Pushover and
+  writes to the log, which Discord gets a copy of. What was hidden is never logged
+  or posted. Only the count is kept, and `claude` shows it.
 - It changes only what is sent. `songs.txt` and `windows.txt` on the board still hold
   the full titles.
+
+### The title network
+
+Song, playlist and window titles without a listed word are then judged by a small
+neural network on the board. It reads the first 80 letters, so it also sees unusual
+spellings and names that no list has.
+
+| | |
+|---|---|
+| Size | 47,361 weights of 8 bits, 48 KB of flash |
+| Speed | about 4 ms a title, each title once. The sums run in the ESP32-S3's vector instructions |
+| Adult titles caught | 88 to 90 % of 20,000 it never trained on, 89 to 91 % together with the word list |
+| Normal titles hidden by mistake | 0.3 % of the test titles |
+
+- Harmless titles that sound suggestive are its weak spot: it hid 4 of 40 picked to be
+  tricky, such as "My wife left me for a robot".
+- Vocaloid titles are the stress test, because they are short, odd and full of symbols:
+  3 of 238 songs are hidden in at least one of four ways a player writes them. The
+  network never trained on these. One of the three contains a listed word.
+- A title that says nothing, like "Episode 3 - Player", gets through.
+- It learned adult titles mostly in English. Vietnamese and Japanese ones are less
+  reliable.
+- Notes and events are checked by words only.
+- `NET_LIMIT` in `guard.rs` sets how strict it is. 35,394 hides 1 of those 40 and
+  catches 83 to 86 %.
+
+To train it again, see `scripts/title_guard/`: `data.py` builds the lists, `train.py`
+tests on a site it has not seen, `export.py` writes `guard_net.bin`, and
+`voca.py <limit>` runs the Vocaloid test. That takes
+about 6 minutes on a CPU. Then copy `guard_net.bin` into `firmware-rs/net/src/`, put
+the new limit in `guard.rs`, and put the new scores from `vec.json` into `SAMPLE` and
+the test `the_title_network_counts_like_the_trainer`. The adult titles come from
+[rawcatalog/Pornhub](https://huggingface.co/datasets/rawcatalog/Pornhub) and
+[Aster1231/XVideos-250k](https://huggingface.co/datasets/Aster1231/XVideos-250k)
+(both ODC-BY). The titles are not in this repository.
 
 ## Cost
 
@@ -179,7 +227,10 @@ The first requests on the board cost about $0.0005 to $0.001 each. With the PC o
 16 h a day that is roughly $5 a month. Big notes
 add to every request. `ASSIST_USD_PER_DAY` (1.0) is a hard stop: past it the
 assistant is quiet until midnight and posts use their fixed wording. There is
-also a limit of 60 requests an hour.
+also a limit of 60 requests an hour. A web search costs about $0.015 with the text it reads,
+and counts toward the same stop. The search words leave the board without a check: the
+content guard cleans what Claude gets, and `persona.txt` tells it to keep names, places,
+notes and files out of a search. Each search is written to the log.
 
 ## Console
 
@@ -196,4 +247,4 @@ The `ASSIST_*` and `FREEZE_*` keys are in
 
 The code is in `firmware-rs/net/src/`: `assistant.rs` (rules), `claude.rs`
 (request and spending), `freeze.rs`, `notebook.rs` (notes), `diary.rs`
-(songs and windows) and `persona.txt` (the instructions), and `guard.rs` (the content guard).
+(songs and windows) and `persona.txt` (the instructions), and `guard.rs` and `guard_net.rs` (the content guard).

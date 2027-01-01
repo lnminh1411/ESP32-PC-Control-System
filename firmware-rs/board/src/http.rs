@@ -42,8 +42,9 @@ const SERVER_TX: usize = 8 * 1024;
 const PIECE: usize = 2 * 1024;
 const REST_MAX: usize = 8 * 1024;
 const REST_IDLE: Duration = Duration::from_secs(60);
-const CLAUDE_MAX: usize = 16 * 1024;
-const CLAUDE_WAIT: Duration = Duration::from_secs(40);
+/// An answer with a web search carries the pages it found.
+const CLAUDE_MAX: usize = 512 * 1024;
+const CLAUDE_WAIT: Duration = Duration::from_secs(75);
 const REDIRECTS: usize = 3;
 const WAKE_LIFE: Duration = Duration::from_secs(5);
 const MQTT_RETRY: Duration = Duration::from_secs(10);

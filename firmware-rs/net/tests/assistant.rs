@@ -294,4 +294,96 @@ fn bad_texts_never_reach_claude() {
     let asked = live(&mut ai, &mut desk, 20 * 60, &wants("none"), true).2;
     assert!(asked.contains("main.rs - Editor") && asked.contains("(hidden)") && asked.contains("Sleeps late"), "{asked}");
     assert!(!asked.contains("porn") && !asked.contains("hentai"), "{asked}");
+    desk.front.1 = "Hot stepmom gets caught with the neighbor"; // no listed word: the network's job
+    live(&mut ai, &mut desk, 180, &wants("none"), true);
+    desk.front.1 = "Cooking dinner with my stepmom - YouTube";
+    let asked = live(&mut ai, &mut desk, 20 * 60, &wants("none"), true).2;
+    assert!(asked.contains("Cooking dinner") && asked.contains("(hidden)") && !asked.contains("caught with"), "{asked}");
+}
+
+#[test]
+fn the_title_network_counts_like_the_trainer() {
+    let _why = testwhy::why!("verified 2027-01-01: the Rust network gives the trainer's exact 8-bit scores; a shifted step or row would only make it quietly worse");
+    let scores = [
+        ("Minecraft NeoForge 1.21.1 - Singleplayer", -22616),
+        ("Cà phê sữa đá ở Hà Nội", -113134),
+        ("ロストワンの号哭 - Neru", -100527),
+        ("main.rs - Editor", -62079),
+        ("PPPP (feat. Hatsune Miku) - TAK", -79333),
+        ("", -42012),
+        ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", -4818),
+        ("Training AI Waitroom", -5768),
+    ];
+    for (title, score) in scores {
+        assert_eq!(net::guard_net::score(title), score, "{title}");
+    }
+}
+
+#[test]
+fn vocaloid_titles_are_not_hidden() {
+    let _why = testwhy::why!("2027-01-01: the title network hid 196 of 238 Vocaloid songs as \"【MV】title / artist\", because it had never seen such brackets in training");
+    let guard = net::guard::Guard::default();
+    for title in [
+        "【MV】Rabbit Hole / DECO*27 feat. Hatsune Miku - DECO*27 (Brave)",
+        "【MV】ロストアンブレラ / 稲葉曇 - 稲葉曇 (Brave)",
+        "【MV】Poison Girl / Camellia - Camellia (Brave)",
+        "【MV】みくみくにしてあげる♪ / ika - ika (Brave)",
+    ] {
+        assert!(!guard.is_bad_title(title), "{title}");
+    }
+    assert!(guard.is_bad_title("【MV】Hot stepmom gets caught with the neighbor"), "brackets must not be a way past it");
+}
+
+#[test]
+fn bad_titles_reach_neither_discord_nor_a_push() {
+    let _why = testwhy::why!("2027-01-01: a busy or crashed program came with its last window title in the message, the push and the log that Discord copies, adult or not");
+    for title in ["Hot stepmom gets caught with the neighbor", "Some hentai site", "Minecraft 1.21.1"] {
+        let mut ai = Assistant::load("", ""); // without Claude the board words its messages itself
+        let mut desk = Desk { idle_s: 5.0, front: ("player.exe", title), heavy: "player.exe 5.3", ..LEFT_ALONE };
+        let mut told = String::new();
+        for second in 0..13 * 60 {
+            desk.now += 1000;
+            if second == 11 * 60 {
+                desk.heavy = "";
+                with(&desk, |w| ai.crashed("Crash".into(), &[format!("player.exe crashed (last window \"{title}\")")], w));
+            }
+            with(&desk, |w| {
+                ai.poll(w);
+                ai.next_request(&[], w);
+            });
+            while let Some(out) = ai.next_out() {
+                match out {
+                    Out::Say(said) => told += &format!("{}\n{}\n", said.headline, said.facts),
+                    Out::Push { title, text, .. } => told += &format!("{title}\n{text}\n"),
+                    Out::Log(text) | Out::Show(text) => told += &format!("{text}\n"),
+                    _ => {}
+                }
+            }
+        }
+        assert!(told.contains("Crash") && told.contains("player.exe crashed"), "{told}");
+        assert_eq!(told.contains(title), title.starts_with("Minecraft"), "{told}");
+    }
+}
+
+#[test]
+fn a_web_search_is_read_and_paid_for() {
+    let _why = testwhy::why!("verified 2027-01-01: after a search the answer is the last text, each search costs a cent, and a refused search tool must not silence the assistant for an hour");
+    let reply = |status: u16, body: Value| Reply { status, body: body.to_string().into_bytes(), cut: false, reusable: false, location: None };
+    let found = json!({"stop_reason": "end_turn", "usage": {"server_tool_use": {"web_search_requests": 1}}, "content": [
+        {"type": "text", "text": "I'll look that up."},
+        {"type": "server_tool_use", "name": "web_search", "input": {"query": "new game"}},
+        {"type": "web_search_tool_result", "content": []},
+        {"type": "text", "text": "{\"say\": \"found it\"}"},
+    ]});
+    let mut meter = Meter::new(1, 0);
+    assert_eq!(meter.answered(Ok(&reply(200, found.clone())), 0).unwrap()["say"], "found it");
+    assert_eq!((meter.spent_nano, meter.searches_today(), meter.searched.as_slice()), (10_000_000, 1, &["new game".to_string()][..]));
+    for _ in 0..9 {
+        assert!(meter.may_search());
+        meter.answered(Ok(&reply(200, found.clone())), 0).unwrap();
+    }
+    assert!(!meter.may_search(), "ten a day");
+    let mut meter = Meter::new(1, 0);
+    meter.answered(Ok(&reply(400, json!({"error": {"message": "Web search is not enabled for this organization"}}))), 0).unwrap_err();
+    assert!(!meter.may_search() && meter.blocked(5 * 60_000).is_none(), "the next question goes out without it");
 }

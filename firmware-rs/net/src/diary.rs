@@ -74,6 +74,11 @@ impl Songs {
         format!("{} | {}x | {}{list}", song.name, song.count, ago(now_s - song.last_s))
     }
 
+    /// Every song and playlist name.
+    pub fn titles(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().flat_map(|s| [s.name.as_str(), s.list.as_str()])
+    }
+
     pub fn recent(&self, most: usize, now_s: i64) -> Vec<String> {
         self.0.iter().rev().take(most).map(|s| Self::line(s, now_s)).collect()
     }
@@ -156,6 +161,11 @@ impl Windows {
         if !title.is_empty() && seconds > 0 {
             self.add(unix_s / 3600, title, seconds);
         }
+    }
+
+    pub fn titles(&self) -> impl Iterator<Item = &str> {
+        let hours = self.hours.iter().flat_map(|h| h.titles.iter().map(|t| t.0.as_str()));
+        hours.chain(self.latest.iter().map(|t| t.1.as_str())).chain([self.now.as_str()])
     }
 
     fn hours(&self, most: usize, unix_s: i64, local: &Local) -> Vec<String> {

@@ -1,6 +1,7 @@
 //! Discord, notifications, wake-on-LAN and phone location, without the sockets.
 
 #![no_std]
+#![cfg_attr(target_arch = "xtensa", feature(asm_experimental_arch, optimize_attribute))]
 
 extern crate alloc;
 
@@ -12,6 +13,7 @@ pub mod diary;
 pub mod freeze;
 pub mod gateway;
 pub mod guard;
+pub mod guard_net;
 pub mod http;
 pub mod join;
 pub mod mqtt;
@@ -19,6 +21,7 @@ pub mod notebook;
 pub mod owntracks;
 pub mod panel;
 pub mod pushover;
+pub mod taste;
 pub mod trend;
 pub mod web;
 pub mod wol;

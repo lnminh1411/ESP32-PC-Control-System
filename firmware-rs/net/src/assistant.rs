@@ -12,6 +12,7 @@ use crate::{
     http::{Reply, Request},
     notebook::Notebook,
     panel::{Pc, World},
+    taste,
     trend::Trend,
 };
 use alloc::{
@@ -23,9 +24,6 @@ use alloc::{
 use serde_json::{Value, json};
 
 const PERSONA: &str = include_str!("persona.txt");
-/// Goes after the persona when another bot posts the messages.
-const AS_NYAIKA: &str = "Your messages are posted under NyAIka's name and picture, so for the owner you are NyAIka, watching the PC through the board. \
-    Never speak of NyAIka as somebody else and never call yourself the board. A cute touch may come in about every second message instead of every third.";
 const MINUTE_MS: u64 = 60_000;
 const DAY_S: i64 = 86_400;
 const HISTORY: usize = 24;
@@ -71,15 +69,17 @@ pub const WINDOWS_FILE: &str = "windows.txt";
 const RECENT: (i64, i64) = (600, 12);
 const HOURLY: (i64, i64) = (3600, 24);
 /// One of these goes with each check-in, so that they do not all become a list of readings.
-const ANGLES: [&str; 8] = [
-    "compare now with earlier today or yesterday, from the trends",
-    "speak for the PC: how it feels about its day",
-    "tease the owner about a habit from the notes or the trends",
-    "the song, or the silence",
-    "the weather outside against sitting inside",
-    "ask the owner one light question",
-    "one part of the PC that had an easy or a hard time lately",
-    "yourself: stuck watching all this from behind three small screens",
+/// With the subject that has to be fresh for it.
+const ANGLES: [(&str, &str); 9] = [
+    ("compare now with earlier today or yesterday, from the trends", taste::LOAD),
+    ("speak for the PC: how it feels about its day", taste::LOAD),
+    ("tease the owner about a habit from the notes or the trends", ""),
+    ("the song, or the silence", taste::MUSIC),
+    ("the weather outside against sitting inside", taste::WEATHER),
+    ("what the owner is busy with, and what you think of it", ""),
+    ("the program that works the graphics cards, and what it is for", taste::CARDS),
+    ("something from your notes or from days ago that fits today", ""),
+    ("yourself: stuck watching all this from behind three small screens", ""),
 ];
 
 const GREY: u32 = 0x99AAB5;
@@ -255,6 +255,8 @@ struct Asking {
     posts: Vec<u32>,
     events: Vec<Event>,
     chat: bool,
+    /// The second try, after a message was turned down.
+    again: bool,
 }
 
 #[derive(Default)]
@@ -276,6 +278,8 @@ pub struct Assistant {
     guard: Guard,
     /// Texts the guard kept out of the last question.
     hidden: usize,
+    /// How the title network did at start, for the report.
+    pub title_check: String,
     kept: Kept,
     habits: [Habit; DEEDS.len()],
     days: VecDeque<Day>,
@@ -300,6 +304,8 @@ pub struct Assistant {
     chat_ms: u64,
     look_now: bool,
     must_chat: bool,
+    /// A check-in that was turned down and why, until Claude is asked once more.
+    turned_down: Option<(String, String)>,
     cards: Vec<Card>,
     last_card: u32,
     last_closed: u32,
@@ -516,8 +522,34 @@ impl Assistant {
         self.enabled() && self.meter.blocked(now).is_none()
     }
 
+    /// Everything that leaves the board comes through here: messages, pushes and the log, which Discord gets too.
     pub fn next_out(&mut self) -> Option<Out> {
-        self.out.pop_front()
+        let mut out = self.out.pop_front()?;
+        let titles = self.bad_titles(&[]);
+        let tidy = |text: &mut String| self.guard.tidy(text, &titles);
+        match &mut out {
+            Out::Say(said) | Out::Edit { said, .. } => {
+                tidy(&mut said.headline);
+                tidy(&mut said.facts);
+            }
+            Out::Push { title, text, .. } => {
+                tidy(title);
+                tidy(text);
+            }
+            Out::Show(text) | Out::Log(text) => tidy(text),
+            Out::Run { .. } | Out::Probe | Out::Save(_) | Out::SaveFile { .. } => {}
+        }
+        Some(out)
+    }
+
+    /// The adult ones of all titles the board knows and of `more`, the longest first: one may contain another.
+    fn bad_titles<'a>(&'a self, more: &[&'a str]) -> Vec<&'a str> {
+        let shown = self.seen.titles.iter().map(|t| t.1.as_str()).chain([self.seen.song.as_str()]);
+        let mut titles: Vec<&str> = self.songs.titles().chain(self.windows.titles()).chain(shown).chain(more.iter().copied()).collect();
+        titles.retain(|title| !title.is_empty() && self.guard.is_bad_title(title));
+        titles.sort_unstable_by_key(|t| (core::cmp::Reverse(t.len()), *t));
+        titles.dedup();
+        titles
     }
 
     fn log(&mut self, line: impl Into<String>) {
@@ -559,6 +591,9 @@ impl Assistant {
             return;
         }
         self.second_ms = now + 1000;
+        if self.enabled() {
+            self.guard.learn(self.songs.titles().chain(self.windows.titles()));
+        }
         self.watch_freeze(world);
         self.watch(world);
         if now >= self.minute_ms {
@@ -782,9 +817,6 @@ impl Assistant {
     /// The persona, then the notes cut at fixed places, so that a new line at the end leaves the pieces before it cached.
     fn system(notes: &str) -> Vec<&str> {
         let mut parts = Vec::from([PERSONA]);
-        if !settings::DISCORD_CHECKINS_TOKEN.is_empty() {
-            parts.push(AS_NYAIKA);
-        }
         let mut rest = notes;
         while !rest.is_empty() {
             let (piece, left) = rest.split_at(clip(rest, NOTES_PIECE).len());
@@ -1156,6 +1188,8 @@ impl Assistant {
         state["gpus"] = [(settings::PC_GPU1_LABEL, "gpu1_load", "gpu1_temp"), (settings::PC_GPU2_LABEL, "gpu2_load", "gpu2_temp")]
             .map(|(name, load, heat)| json!({ "name": name, "load_pct": whole(load), "temperature_c": whole(heat) }))
             .into();
+        let users = (1..=4).map(|i| s.text(&format!("pc.gpu_by{i}"))).filter(|t| !t.is_empty());
+        state["gpu_programs"] = users.map(|t| self.with_titles(t)).collect::<Vec<_>>().into();
         if let Some(idle) = idle_s(world) {
             state["no_input_min"] = (idle as u64 / 60).into();
         }
@@ -1224,7 +1258,7 @@ impl Assistant {
         let quiet = now - self.said_ms.unwrap_or(0) >= CHATTER_GAP_MS;
         let event = (quiet || self.events.iter().any(|e| e.weight != Weight::Maybe)) && !self.events.is_empty() && (rested || self.events.iter().any(|e| e.weight == Weight::Always));
         let awake = world.pc == Pc::On && !world.night.engaged;
-        let chat = self.must_chat || awake && quiet && now >= self.chat_ms;
+        let chat = self.must_chat || self.turned_down.is_some() || awake && quiet && now >= self.chat_ms;
         let look = world.pc == Pc::On && now >= self.look_ms || self.look_now;
         if posts.is_empty() && !event && !chat && !look {
             return None;
@@ -1239,6 +1273,7 @@ impl Assistant {
         self.look_now = false;
         self.look_ms = now + between(settings::ASSIST_LOOK_MIN_S, settings::ASSIST_LOOK_MAX_S, r);
         let events: Vec<Event> = if event { self.events.drain(..).collect() } else { Vec::new() };
+        let turned_down = self.turned_down.take();
         let must = chat && core::mem::take(&mut self.must_chat) || events.iter().any(|e| e.weight != Weight::Maybe);
         let ask: Vec<&str> = [(!posts.is_empty(), "word"), (event, "event"), (chat, "checkin"), (true, "look")].iter().filter(|a| a.0).map(|a| a.1).collect();
         let t = world.local?;
@@ -1247,6 +1282,7 @@ impl Assistant {
         let must_note = now >= note_due && world.stats_fresh;
         let weekday = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][usize::from(t.weekday) % 7];
         let history: Vec<String> = self.history.iter().map(|p| format!("{} {}", p.time, p.text)).collect();
+        let worn = taste::worn(self.said.iter());
         let mut input = json!({
             "now": format!("{weekday} {}", hhmm(world.local)),
             "ask": ask,
@@ -1259,21 +1295,29 @@ impl Assistant {
             "must_note": must_note,
             "history": history,
             "your_last_messages": self.said,
+            "worn_topics": worn,
+            "nya": taste::nya_due(self.said.iter(), r),
             "posts": posts.iter().map(|(n, title, text)| json!({"n": n, "title": title, "text": text})).collect::<Vec<_>>(),
         });
         if chat {
-            input["angle"] = ANGLES[(r >> 16) as usize % ANGLES.len()].into();
+            let fresh: Vec<&str> = ANGLES.iter().filter(|a| worn.iter().all(|w| w != a.1)).map(|a| a.0).collect();
+            input["angle"] = fresh[(r >> 16) as usize % fresh.len()].into();
         }
         let effort = if chat || event { "medium" } else { "low" };
         self.meter.sent(now);
-        self.asking = Some(Asking { posts: posts.iter().map(|p| p.0).collect(), events, chat });
+        self.asking = Some(Asking { posts: posts.iter().map(|p| p.0).collect(), events, chat, again: turned_down.is_some() });
+        if let Some((text, why)) = turned_down {
+            input["turned_down"] = json!({ "text": text, "why": why });
+        }
         let (notes, bad_lines) = self.guard.lines(self.notebook.text());
+        let song = Self::song(world).unwrap_or_default();
+        let titles = self.bad_titles(&[&song, world.stats.text("media.title"), world.stats.text("media.list")]);
         // a post that was hidden keeps its own title
         if let Some(posts) = input["posts"].as_array_mut() {
-            posts.retain_mut(|post| self.guard.filter(post) == 0);
+            posts.retain_mut(|post| self.guard.filter(post, &titles) == 0);
         }
-        self.hidden = bad_lines + self.guard.filter(&mut input);
-        Some(claude::request(self.key, effort, &Self::system(&notes), &schema(), &input))
+        self.hidden = bad_lines + self.guard.filter(&mut input, &titles);
+        Some(claude::request(self.key, effort, &Self::system(&notes), &schema(), &input, self.meter.may_search()))
     }
 
     /// Claude's answer. Returns a headline for each post it was asked about; an empty one means keep the original.
@@ -1291,6 +1335,9 @@ impl Assistant {
                 return asking.posts.into_iter().map(|n| (n, String::new())).collect();
             }
         };
+        for query in core::mem::take(&mut self.meter.searched) {
+            self.log(format!("assistant: searched the web for \"{}\"", clip(&query, 120)));
+        }
         let text = |key: &str, most: usize| clip(verdict[key].as_str().unwrap_or("").trim(), most).to_string();
         let line = |n: u32| {
             let found = verdict["lines"].as_array().into_iter().flatten().find(|l| l["n"].as_u64() == Some(n.into()));
@@ -1304,7 +1351,10 @@ impl Assistant {
             self.verdict = pc;
         }
         let must = asking.events.iter().any(|e| e.weight != Weight::Maybe);
-        let say = text("say", 400);
+        let mut say = text("say", 400);
+        if !taste::nya_due(self.said.iter(), 0) {
+            say = taste::without_nya(&say);
+        }
         let deed = DEEDS[..RESET].iter().position(|d| verdict["deed"] == d.name).filter(|_| verdict["deed_mode"] != "none");
         let plain = |e: &Event| match e.weight {
             Weight::Always => format!("{}\n{}", e.text, e.facts),
@@ -1329,6 +1379,17 @@ impl Assistant {
         }
         let only_look = !asking.chat && asking.events.is_empty();
         if only_look && self.said_ms.is_some_and(|t| now - t < LOOK_SAY_GAP_MS) {
+            return lines;
+        }
+        // trouble and things the owner waits for go out as they are
+        if !must
+            && self.verdict != "trouble"
+            && let Some(why) = taste::fault(&say, self.said.iter(), !asking.events.is_empty())
+        {
+            self.log(format!("assistant: turned down \"{say}\": {why}"));
+            if asking.chat && !asking.again {
+                self.turned_down = Some((say, why));
+            }
             return lines;
         }
         self.say(say, facts, world);
@@ -1401,9 +1462,9 @@ impl Assistant {
         let left = |at: u64| at.saturating_sub(now) / MINUTE_MS;
         let auto: Vec<&str> = (0..DEEDS.len()).filter(|&d| self.is_auto(d)).map(|d| DEEDS[d].name).collect();
         Vec::from([
-            format!("claude: {state} | {} | {} requests this hour, ${:.4} today", claude::MODEL, self.meter.calls_this_hour(now), self.meter.spent_nano as f64 / 1e9),
+            format!("claude: {state} | {} | {} requests this hour, {} searches and ${:.4} today", claude::MODEL, self.meter.calls_this_hour(now), self.meter.searches_today(), self.meter.spent_nano as f64 / 1e9),
             format!("  next look in {} min, next check-in in {} min | PC {}", left(self.look_ms), left(self.chat_ms), if self.verdict.is_empty() { "not judged yet" } else { &self.verdict }),
-            format!("  notes: {} bytes | content guard: {} texts kept out of the last question", self.notes().len(), self.hidden),
+            format!("  notes: {} bytes | content guard: {} texts kept out of the last question, {}", self.notes().len(), self.hidden, self.title_check),
             format!("  on its own: {} | would have: sleep {}, hibernate {}, reset {}", auto.join(" "), self.kept.would[0], self.kept.would[1], self.kept.would[2]),
         ])
     }
