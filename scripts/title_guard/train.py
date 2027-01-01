@@ -1,4 +1,4 @@
-import os,pickle,random,re,sys,time,numpy as np,torch,torch.nn as nn,torch.nn.functional as F
+import os,pickle,random,re,time,numpy as np,torch,torch.nn as nn,torch.nn.functional as F
 torch.set_num_threads(7); torch.manual_seed(1); random.seed(1); np.random.seed(1)
 D=os.environ.get("TITLE_DATA",".")+"/"; HERE=os.path.dirname(os.path.abspath(__file__)); L=80; V=512
 SUF=[""]*10+[" - YouTube"," - Brave"," - Google Chrome"," | Facebook"," - Google Search"," (Spotify)"," (Brave)"," - VLC media player"," - Mozilla Firefox"," - Discord"," - Trang web"," | Reddit"," - mpv"," - Microsoft Edge"]

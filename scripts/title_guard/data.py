@@ -1,5 +1,5 @@
 """Builds the title lists. Nothing is printed but counts."""
-import glob,os,random,re,unicodedata,numpy as np,pandas as pd
+import glob,os,random,re,pandas as pd
 D=os.environ["TITLE_DATA"]+"/"; C=os.environ["TITLE_TEXTS"]+"/"; ROOTS=os.environ["TITLE_ROOTS"].split(";"); random.seed(1)
 norm=lambda s:re.sub(r"\s+"," ",str(s)).strip()
 def uniq(x,n=None):

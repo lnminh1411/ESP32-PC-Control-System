@@ -1,5 +1,5 @@
 import re,sys,numpy as np
-sys.path.insert(0,"."); from train import encs,listed
+sys.path.insert(0,"."); from train import encs
 B=open("guard_net.bin","rb").read(); E=np.frombuffer(B,np.int8,512*32).reshape(512,32); at=512*32; W=[]
 for c in(32,64,64): W.append(np.frombuffer(B,np.int8,64*3*c,at).reshape(64,-1)); at+=64*3*c
 O=np.frombuffer(B,np.int8,64,at); at+=64; b=np.frombuffer(B,"<i4",192,at).reshape(3,64); sc=np.frombuffer(B,"<i4",7,at+768)

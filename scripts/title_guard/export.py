@@ -1,5 +1,6 @@
-from train import *
 """Trains the final network on both sites, turns it into 8-bit numbers and writes guard_net.bin, vec.json."""
+import numpy as np,pickle,random,time,torch
+from train import D,Net,encs,fit,listed,pack,report,score,split
 import json,struct,everyday
 t0=time.time(); d=pickle.load(open(D+"data.pkl","rb")); d["neg"]["everyday"]=everyday.make(60000); n=d["neg"]; cj=[x for k in("wiki_ja","say_jpn","wiki_zh","say_cmn","wiki_ko","say_kor") for x in n[k]]
 ar=[s.split(" - ")[-1] for s in n["song"][:20000]]+["初音ミク","重音テト","GUMI","鏡音リン","鏡音レン","Hatsune Miku","Kasane Teto","Megurine Luka","KAFU","v flower"]*300

@@ -243,7 +243,8 @@ def forms():
         yield t,f"{t} - {a} (Spotify)"; yield t,f"【MV】{t} / {a} - {a.split(' feat')[0]} (Brave)"; yield t,f"{t} - YouTube - Brave"; yield t,f"{t} - {a} [OFFICIAL MV] - YouTube"
 if __name__=="__main__":
     import sys
-    from check import score,listed
+    from check import score
+    from train import listed
     L=int(sys.argv[1]); F=list(forms()); bad={}
     for (t,f),v in zip(F,score([f for _,f in F])):
         if v>L or listed(f): bad.setdefault(t,[]).append("WORD" if listed(f) else int(v))
